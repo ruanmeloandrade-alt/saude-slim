@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
+import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
 
 describe("Evolution inbound lifecycle", () => {
   it("does not start automation on recovered history, including provider replay", () => {
@@ -29,5 +29,41 @@ describe("Evolution inbound lifecycle", () => {
     expect(done.inbound_dispatch_status).toBe("dispatched");
     expect(done).not.toHaveProperty("inbound_dispatch_error");
     expect(done).toHaveProperty("inbound_dispatched_at");
+  });
+});
+
+describe("first persisted inbound", () => {
+  it("selects one activity when both messages already exist and timestamps tie", async () => {
+    const rows = [
+      { workspace_id: "other", lead_id: "lead", type: "message_in", occurred_at: 0, id: "foreign" },
+      { workspace_id: "ws", lead_id: "other", type: "message_in", occurred_at: 0, id: "unrelated" },
+      { workspace_id: "ws", lead_id: "lead", type: "message_out", occurred_at: 0, id: "sent" },
+      { workspace_id: "ws", lead_id: "lead", type: "message_in", occurred_at: 1, id: "b" },
+      { workspace_id: "ws", lead_id: "lead", type: "message_in", occurred_at: 1, id: "a" },
+    ];
+    type Row = typeof rows[number];
+    const db = { from() {
+      let matches = [...rows];
+      const orders: (keyof Row)[] = [];
+      return {
+        select() { return this; },
+        eq(k: keyof Row, v: string) { matches = matches.filter(row => row[k] === v); return this; },
+        order(k: keyof Row) { orders.push(k); return this; },
+        limit() { return this; },
+        maybeSingle() {
+          matches.sort((a, b) => {
+            for (const k of orders) {
+              if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1;
+            }
+            return 0;
+          });
+          return { data: matches[0] ?? null, error: null };
+        },
+      };
+    } } as unknown as Parameters<typeof isFirstPersistedInbound>[0];
+    const first = (id: string | null) => isFirstPersistedInbound(db, "ws", "lead", id);
+    expect(await Promise.all([first("a"), first("b")])).toEqual([true, false]);
+    expect(await first(null)).toBe(false);
+    await expect(isFirstPersistedInbound(db, "missing", "lead", "a")).rejects.toThrow();
   });
 });

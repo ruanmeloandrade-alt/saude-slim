@@ -1,3 +1,25 @@
+import type { supabaseAdmin } from "@/integrations/supabase/client.server";
+
+export async function isFirstPersistedInbound(
+  db: Pick<typeof supabaseAdmin, "from">,
+  workspaceId: string,
+  leadId: string,
+  activityId: string | null,
+): Promise<boolean> {
+  if (!activityId) return false;
+  const { data, error } = await db.from("lead_activities")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("lead_id", leadId)
+    .eq("type", "message_in")
+    .order("occurred_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) throw new Error("Não foi possível identificar a primeira mensagem recebida.");
+  return data.id === activityId;
+}
+
 export type EvolutionInboundDispatchStatus = "pending" | "dispatched" | "error";
 
 export function shouldDispatchEvolutionInbound(input: {
