@@ -29,7 +29,17 @@ export function buildContactIdentityIndex(rows:readonly IdentityContact[],worksp
  }
  function family(id:string){const target=resolve(id);return rows.filter(r=>{try{return resolve(r.id)===target;}catch{return false;}}).map(r=>r.id);}
  function forPhone(phone:string,sessionId?:string|null){const key=contactPhoneKey(phone);if(!key)return null;const group=byPhone.get(key)??[];let candidates=[...new Set(group.map(r=>resolve(r.id)))].map(id=>all.get(id)!);if(sessionId){const exact=candidates.filter(row=>contactWhatsappSession(row.custom_data)===sessionId);candidates=exact.length?exact:candidates.length===1&&!contactWhatsappSession(candidates[0].custom_data)?candidates:[];}else if(new Set(candidates.map(row=>contactWhatsappSession(row.custom_data)).filter(Boolean)).size>1)throw new Error('Este telefone possui atendimentos em mais de um WhatsApp. Selecione o card da origem correta.');candidates.sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));return candidates[0]??null;}
- return {resolve,family,forPhone,canonical,rows:active.filter(r=>canonical.get(r.id)===r.id)};
+ const deletedBefore=new Map<string,number>();
+ for(const row of rows){
+   if(row.status!=='deleted'||!row.custom_data?.inbox_deleted_at)continue;
+   const phone=contactPhoneKey(row.phone),session=contactWhatsappSession(row.custom_data);
+   const cutoff=Date.parse(String(row.custom_data.inbox_deleted_at));
+   if(phone&&Number.isFinite(cutoff)){
+     const key=whatsappContactKey(phone,session??'');
+     deletedBefore.set(key,Math.max(deletedBefore.get(key)??0,cutoff));
+   }
+ }
+ return {deletedBefore,resolve,family,forPhone,canonical,rows:active.filter(r=>canonical.get(r.id)===r.id)};
 }
 export async function loadContactIdentityIndex(db:ContactDb,workspaceId:string){
  if(!UUID.test(workspaceId))throw new Error('Empresa inválida.');const rows:IdentityContact[]=[];
@@ -75,6 +85,14 @@ export async function createSlimCanonicalContact(db:ContactDb,workspaceId:string
 }
 export async function prepareSlimInboxContactMap(db:ContactDb,workspaceId:string,byPhone:Map<string,any[]>){
  const index=await loadContactIdentityIndex(db,workspaceId),leadByPhone=new Map<string,string>(),customDataByLead=new Map<string,Record<string,unknown>>(),pendingCreated:PendingWhatsappCreation[]=[];let leadsCreated=0;
+ for(const [key,messages] of byPhone){
+   const phone=key.includes(':')?key.slice(key.indexOf(':')+1):key;
+   const session=messages[0]?.session_id??'';
+   const cutoff=Math.max(index.deletedBefore.get(whatsappContactKey(phone,session))??0,index.deletedBefore.get(whatsappContactKey(phone,''))??0);
+   if(!cutoff)continue;
+   const recent=messages.filter(m=>Date.parse(m.received_at)>cutoff);
+   if(recent.length)byPhone.set(key,recent);else byPhone.delete(key);
+ }
  const entries=[...byPhone].map(([key,messages])=>({key,messages,phone:key.includes(':')?key.slice(key.indexOf(':')+1):key,sessionId:messages[0]?.session_id as string|undefined}));
  for(const entry of entries){if(entry.messages.some(m=>m.session_id!==entry.sessionId))throw new Error('A sincronização tentou misturar números de WhatsApp.');const row=index.forPhone(entry.phone,entry.sessionId);if(row){leadByPhone.set(entry.key,row.id);customDataByLead.set(row.id,row.custom_data??{});if(row.source==='whatsapp'&&row.custom_data?.crm_created_dispatched===false&&entry.sessionId)pendingCreated.push({id:row.id,sessionId:entry.sessionId});}}
  const missing=entries.filter(entry=>!leadByPhone.has(entry.key)&&entry.messages.some(m=>!m.from_me));

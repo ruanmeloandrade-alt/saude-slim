@@ -10,3 +10,14 @@ export const setInboxConversationStatus=createServerFn({method:'POST'}).middlewa
  if(result.error||result.data?.id!==data.leadId||result.data?.conversation_status!==data.status)throw new Error('Não foi possível alterar o estado da conversa.');
  return {leadId:data.leadId,status:data.status};
 });
+
+export const deleteInboxLead=createServerFn({method:'POST'}).middleware([requireSupabaseAuth])
+  .inputValidator((v:unknown)=>z.object({leadId:z.string().uuid()}).strict().parse(v))
+  .handler(async({data,context})=>{
+    const sb=context.supabase as any;
+    const workspaceId=await requireActiveWorkspace(sb,context.userId,{createIfMissing:false});
+    await assertSlimOperator(sb,workspaceId,context.userId);
+    const result=await sb.rpc('slim_delete_inbox_lead',{p_workspace:workspaceId,p_lead:data.leadId});
+    if(result.error||result.data!==data.leadId) throw new Error('Não foi possível excluir este lead.');
+    return {workspaceId,userId:context.userId};
+  });
