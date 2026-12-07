@@ -820,8 +820,8 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 }
               }
 
-              if (!isGroup && !msg.key?.fromMe) trace("inbox", { leadId: resolvedLeadId, activityId: inboundActivityId, fresh: freshInboundForLead, held: recoveryReviewHeld, unresolvedLid });
               // Dispatcher Salesbot, inbound do lead dispara/retoma bots.
+              if (!isGroup && !msg.key?.fromMe) trace("inbox", { leadId: resolvedLeadId, activityId: inboundActivityId, fresh: freshInboundForLead, held: recoveryReviewHeld, unresolvedLid });
               // NUNCA chamar para grupos (o fluxo de grupo já tratou acima).
               if (resolvedLeadId && !isGroup && !msg.key?.fromMe && freshInboundForLead && !recoveryReviewHeld) {
                 try {
