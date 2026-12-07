@@ -2006,6 +2006,15 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
     await readIdentities(providerIds, false);
     if (times.length) await readIdentities(leadIds, true);
 
+    const sessionsByLead = new Map<string, Set<string | null>>();
+    for (const [phone, messages] of byPhone) {
+      const leadId = leadByPhone.get(phone);
+      if (!leadId) continue;
+      const sessions = sessionsByLead.get(leadId) ?? new Set<string | null>();
+      for (const message of messages) sessions.add(message.session_id);
+      sessionsByLead.set(leadId, sessions);
+    }
+
     // Backfill de atividades
     const toInsert: Array<Record<string, unknown>> = [];
     const latestByLead = new Map<string, { fromMe: boolean; receivedAt: string; sessionId: string | null }>();
@@ -2015,7 +2024,7 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
       const latest = arr[0];
       if (latest)
         latestByLead.set(leadId, { fromMe: latest.from_me, receivedAt: latest.received_at, sessionId: latest.session_id });
-      const distinctSessions = new Set(arr.map((entry) => entry.session_id));
+      const singleSession = sessionsByLead.get(leadId)?.size === 1;
       for (const m of arr) {
         const messageIdentity =
           whatsappIdentityFromJid(m.remote_jid) ?? whatsappIdentityFromJid(m.to_jid);
@@ -2032,7 +2041,7 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
         if (!matcher.needsInsert({
           leadId, fromMe: m.from_me, providerId: m.message_id, session: m.session_id,
           text: text ?? "", time: m.received_at,
-        }, distinctSessions.size === 1)) continue;
+        }, singleSession)) continue;
         toInsert.push({
           workspace_id: wsId,
           lead_id: leadId,

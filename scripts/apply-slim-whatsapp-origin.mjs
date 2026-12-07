@@ -7,9 +7,6 @@ edit('src/routes/api/public/evolution/webhook.$secret.ts',[
 ]);
 edit('src/lib/leads.functions.legacy.ts',[
  ['const rawPhone = identity.digits;','if (!m.session_id) continue;\n      const rawPhone = m.session_id + ":" + identity.digits;'],
- ['        if (id) seenById.add(id);','        if (id) seenById.add(String(a.payload?.whatsapp_session_id ?? a.payload?.session_id ?? "")+":"+id);'],
- ['        if (seenById.has(m.message_id)) continue;','        if (seenById.has(m.session_id+":"+m.message_id)) continue;'],
- ['        seenById.add(m.message_id);','        seenById.add(m.session_id+":"+m.message_id);'],
  ['export interface LeadConversationRow {','export interface LeadConversationRow {\n  whatsappSessionId?: string | null;\n  whatsappOrigin?: string | null;'],
  ['id, name, email, phone, last_message_from, conversation_status, tags, external_id, updated_at, stage_id, company_id, pipeline_stages(name), crm_sources(provider, display_name)','id, name, email, phone, custom_data, last_message_from, conversation_status, tags, external_id, updated_at, stage_id, company_id, pipeline_stages(name), crm_sources(provider, display_name)'],
  ['    company_id: string | null;\n    pipeline_stages:', '    company_id: string | null;\n    custom_data?: Record<string, unknown> | null;\n    pipeline_stages:'],
