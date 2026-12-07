@@ -1658,7 +1658,7 @@ onConfigureTrigger={(stageId, actionId) => setConfiguring({ stageId, actionId })
        </div>
        <div className="grid grid-cols-2 gap-2">
          <div className="space-y-1.5">
-           <label className="text-xs font-medium text-muted-foreground">Telefone</label>
+           <label className="text-xs font-medium text-muted-foreground">Telefone (Brasil +55 ou +DDI)</label>
            <Input
              value={newLeadForm.phone}
              onChange={(e) => setNewLeadForm((f) => ({ ...f, phone: e.target.value }))}
@@ -2002,7 +2002,7 @@ function QuickEditDialog({
               <Input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">Telefone</label>
+              <label className="text-xs font-medium text-muted-foreground">Telefone (Brasil +55 ou +DDI)</label>
               <Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
             </div>
           </div>

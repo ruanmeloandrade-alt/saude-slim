@@ -105,3 +105,12 @@ await test('finite value and request identity are required at the API boundary',
   assert.equal(SLIM_FUNNEL_WRITE_TIMEOUT_MS, 15_000);
 });
 console.log(passed + '/' + passed + ' funnel mutation checks passed. No database, provider or real customer was called.');
+
+await test('manual phone entry sends Brazilian DDD and preserves explicit international destinations', async () => {
+  for (const [input, expected] of [['(22) 99999-1234','+5522999991234'],['5522999991234','+5522999991234'],['+351912345678','+351912345678'],['00442071234567','+442071234567']]) {
+    const db=database(created);
+    await createSlimFunnelLead(db,ws,{...create,phone:input});
+    assert.equal(db.calls[0].args._phone,expected);
+  }
+  await assert.rejects(()=>createSlimFunnelLead(database(created),ws,{...create,phone:'99999-1234'}),/DDD/);
+});

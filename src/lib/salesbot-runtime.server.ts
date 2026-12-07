@@ -3534,14 +3534,7 @@ export async function executeRun(supabaseAdmin: AnySb, runInput: string | RunRow
             leadPhone,
           );
           if (!routeTarget) {
-            await log(
-              supabaseAdmin,
-              run,
-              b,
-              "error",
-              "Identidade WhatsApp ambígua: informe DDI explícito ou inicie a conversa por um JID real.",
-            );
-            break;
+            throw new Error("Telefone sem DDI confirmado. Corrija o telefone do lead antes de iniciar o bot.");
           }
           const phone = destinoPrivado && privadoDigits.length >= 8
             ? privadoDigits
@@ -3573,7 +3566,7 @@ export async function executeRun(supabaseAdmin: AnySb, runInput: string | RunRow
               ? await sendWhatsappButtons(supabaseAdmin, run.workspace_id, phone, texto, botoes as any, undefined, routeSessionId)
               : await sendWhatsappText(supabaseAdmin, run.workspace_id, phone, texto, routeSessionId);
             if (r.ok) sentMsgIds.push(r.messageId ?? null);
-            else await log(supabaseAdmin, run, b, "error", r.error);
+            else throw new Error(r.error || "O WhatsApp recusou o envio.");
           }
 
           // 2) Anexos em sequência
@@ -3604,7 +3597,7 @@ export async function executeRun(supabaseAdmin: AnySb, runInput: string | RunRow
                 sentMedia.push({ messageId: r.messageId, kind: it.kind });
               }
             }
-            else await log(supabaseAdmin, run, b, "error", r.error);
+            else throw new Error(r.error || "O WhatsApp recusou o envio.");
           }
 
           if (sentMsgIds.length > 0) {

@@ -322,7 +322,7 @@ function LeadsPage() {
           <DialogHeader><DialogTitle>Novo cliente</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <Field label="Nome *"><Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} autoFocus /></Field>
-            <div className="grid grid-cols-2 gap-2"><Field label="Telefone"><Input value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} /></Field><Field label="E-mail"><Input type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} /></Field></div>
+            <div className="grid grid-cols-2 gap-2"><Field label="Telefone (Brasil +55)"><Input type="tel" placeholder="DDD e número, ou +DDI" value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} /></Field><Field label="E-mail"><Input type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} /></Field></div>
             <Field label="Endereço"><Input value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} placeholder="Opcional" /></Field>
             <div className="grid grid-cols-2 gap-2"><Field label="Instagram"><Input value={form.instagram} onChange={(event) => setForm((current) => ({ ...current, instagram: event.target.value }))} /></Field><Field label="Facebook"><Input value={form.facebook} onChange={(event) => setForm((current) => ({ ...current, facebook: event.target.value }))} /></Field></div>
             <Field label="Fonte">

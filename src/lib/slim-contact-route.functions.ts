@@ -1,3 +1,4 @@
+import { manualContactPhone } from './slim-manual-contact-phone';
 import {createServerFn} from '@tanstack/react-start';import {z} from 'zod';
 import {requireSupabaseAuth} from '@/integrations/supabase/auth-middleware';
 import {attachSupabaseAuth} from '@/integrations/supabase/auth-attacher';
@@ -10,5 +11,5 @@ export const createSlimUiContact=createServerFn({method:'POST'}).middleware([att
  const {assertSlimOperator}=await import('./slim-workspace-operator.server');await assertSlimOperator(db,ws,context.userId);
  const [source,stage]=await Promise.all([db.from('crm_sources').select('id').eq('id',data.payload.crm_source_id).eq('workspace_id',ws).maybeSingle(),db.from('pipeline_stages').select('id').eq('id',data.payload.stage_id).eq('pipeline_id',data.payload.pipeline_id).eq('workspace_id',ws).maybeSingle()]);
  if(source.error||stage.error||!source.data||!stage.data)throw new Error('Origem ou etapa indisponível para a empresa.');
- return createSlimCanonicalContact(db,ws,data.payload);
+ return createSlimCanonicalContact(db,ws,{...data.payload,phone:manualContactPhone(data.payload.phone)});
 });

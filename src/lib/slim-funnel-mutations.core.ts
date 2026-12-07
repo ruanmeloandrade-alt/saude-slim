@@ -1,3 +1,4 @@
+import { manualContactPhone } from './slim-manual-contact-phone.ts';
 import { z } from 'zod';
 
 const uuid = z.string().uuid();
@@ -42,6 +43,7 @@ export async function createSlimFunnelLead(
   db: MutationDb, workspaceId: string, input: SlimCreateFunnelLeadInput,
 ) {
   const data = slimCreateFunnelLeadSchema.parse(input);
+  const phone = manualContactPhone(data.phone);
   uuid.parse(workspaceId);
   const message = 'O cadastro não foi confirmado. Confira o Funil antes de repetir; esta tentativa será preservada.';
   let response: Result;
@@ -49,7 +51,7 @@ export async function createSlimFunnelLead(
     response = await db.rpc('slim_create_lead_and_emit', {
       _workspace_id: workspaceId, _crm_source_id: data.crmSourceId,
       _pipeline_id: data.pipelineId, _stage_id: data.stageId, _name: data.name,
-      _email: data.email || null, _phone: data.phone || null, _value: data.value ?? 0,
+      _email: data.email || null, _phone: phone, _value: data.value ?? 0,
       _request_id: data.requestId,
     }).abortSignal(AbortSignal.timeout(SLIM_FUNNEL_WRITE_TIMEOUT_MS));
   } catch { throw new Error(message); }
