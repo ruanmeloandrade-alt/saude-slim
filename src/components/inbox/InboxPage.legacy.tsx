@@ -1,4 +1,4 @@
-import {useInfiniteQuery} from '@tanstack/react-query';
+import {useInfiniteQuery as useBotHistoryPages} from '@tanstack/react-query';
 import {getInboxBotHistory,type BotEvent,type HistoryCursor} from '@/lib/inbox-bot-history.functions';
 import { useMemo, useState, useRef, useEffect } from "react";
 import { recentFirst } from "@/lib/slim-recent-first";
@@ -2306,7 +2306,7 @@ function ChatThread({
   const { wallpaper, setWallpaper } = useChatWallpaper();
   const loadBotHistory=useServerFn(getInboxBotHistory);
   const historyWorkspace=cacheScope?.workspaceId;
-  const botHistory=useInfiniteQuery({
+  const botHistory=useBotHistoryPages({
     queryKey:['inbox','bot-history',historyWorkspace,cacheScope?.userId,conversation.id],
     enabled:isLead && !!historyWorkspace,
     initialPageParam:null as HistoryCursor|null,
