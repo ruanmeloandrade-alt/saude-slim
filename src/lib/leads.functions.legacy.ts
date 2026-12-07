@@ -1092,7 +1092,8 @@ export const checkInboxHealth = createServerFn({ method: "GET" })
       latestWhatsappResult,
     ] = await Promise.all([
       loadLeadConversationPage(sb, wsId, { limit: 10 }),
-      sb.from("leads").select("id", { count: "exact", head: true }).eq("workspace_id", wsId),
+      sb.from("leads").select("id", { count: "exact", head: true })
+        .eq("workspace_id", wsId).eq("status", "active").is("merged_into_id", null),
       sb
         .from("lead_activities")
         .select("id", { count: "exact", head: true })
