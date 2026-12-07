@@ -5,7 +5,7 @@ let code=readFileSync(url,'utf8');const mark='// SLIM_BOT_METRICS_V1';
 if(!code.includes(mark)){
  function replace(a,b){if(code.split(a).length!==2)throw new Error('Bot metrics anchor changed: '+a);code=code.replace(a,()=>b);}
  replace('import { createFileRoute, Link, useRouter }',`import {useSlimAutomationMetrics,slimBotMetric} from "@/hooks/use-slim-automation-metrics";\nimport { createFileRoute, Link, useRouter }`);
- replace('function AutomacoesPage() {','function AutomacoesPage() {\n const liveBotMetrics=useSlimAutomationMetrics(null,false);');
+ replace(' const fetchRemoteBots = useServerFn(listSalesbotsFull);',' const liveBotMetrics=useSlimAutomationMetrics(null,false,!openBuilder && activeView === "bots");\n const fetchRemoteBots = useServerFn(listSalesbotsFull);');
  replace('{b.conversao ?? 0}%','{slimBotMetric(liveBotMetrics.data,b.id,"conversionRate",liveBotMetrics.error)}');
  replace('{b.totalLancado ?? 0}','{slimBotMetric(liveBotMetrics.data,b.id,"launched",liveBotMetrics.error)}');
  replace('{b.sessoesAtivas ?? 0}','{slimBotMetric(liveBotMetrics.data,b.id,"activeNow",liveBotMetrics.error)}');

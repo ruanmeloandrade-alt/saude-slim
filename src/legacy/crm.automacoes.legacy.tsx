@@ -118,6 +118,7 @@ function AutomacoesNotFound() {
 
 function AutomacoesPage() {
  const [bots, setBots] = useState<Salesbot[]>([]);
+ const [loadingBots, setLoadingBots] = useState(true);
  const [openBuilder, setOpenBuilder] = useState(false);
  const [editId, setEditId] = useState<string | null>(null);
  const [autoCreate, setAutoCreate] = useState(false);
@@ -151,8 +152,9 @@ function AutomacoesPage() {
    if (!before.allowed) throw new Error(`Bootstrap bloqueado: ${before.reason ?? "sem permissão"} · workspace ${before.workspace?.slug ?? "desconhecido"}`);
    if (!before.leadEntryReady) await repairLeadEntryFn();
    if (!before.fullOperationReady || !before.productsReady) await repairFullFn();
-   const after = await getMktonStateFn();
-   await refreshRemoteBots();
+   const repaired = !before.leadEntryReady || !before.fullOperationReady || !before.productsReady;
+   const after = repaired ? await getMktonStateFn() : before;
+   if (repaired) await refreshRemoteBots();
    const lead = after.completeness?.leadEntry;
    const full = after.completeness?.fullOperation;
    const ready = after.leadEntryReady && after.fullOperationReady && after.productsReady;
@@ -188,7 +190,8 @@ function AutomacoesPage() {
  });
 
  useEffect(() => {
-  setBots([]);
+  if (openBuilder) return;
+  setLoadingBots(true);
   let cancelled = false;
   (async () => {
    try {
@@ -201,6 +204,8 @@ function AutomacoesPage() {
     setBots(remote);
    } catch {
     if (!cancelled) toast.error("Não foi possível carregar os SalesBots desta conta.");
+   } finally {
+    if (!cancelled) setLoadingBots(false);
    }
   })();
   return () => { cancelled = true; };
@@ -793,7 +798,10 @@ function AutomacoesPage() {
            </tr>
           </thead>
           <tbody>
-           {filtered.length === 0 && (
+           {loadingBots && bots.length === 0 && (
+            <tr><td colSpan={7} role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">Carregando Salesbots…</td></tr>
+           )}
+           {!loadingBots && filtered.length === 0 && (
             <tr>
              <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground">
               Nenhum bot criado ainda. Clique em{" "}
@@ -961,6 +969,7 @@ function AutomacoesPage() {
           setBuilderScope("individual");
          }}
          initialBotId={editId}
+         initialBots={bots.length ? bots : undefined}
          autoCreate={autoCreate}
          escopo={builderScope}
         />

@@ -89,6 +89,7 @@ interface Props {
  open: boolean;
  onClose: () => void;
  initialBotId?: string | null;
+ initialBots?: Salesbot[];
  autoCreate?: boolean;
  escopo?: "individual" | "grupo";
 }
@@ -145,8 +146,10 @@ function RowMeasure({
 }
 
 
-export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escopo }: Props) {
+export function SalesbotBuilder({ open, onClose, initialBotId, initialBots, autoCreate, escopo }: Props) {
  const [bots, setBots] = useState<Salesbot[]>([]);
+ const openingBots = useRef(initialBots);
+ const [loadingGraph, setLoadingGraph] = useState(true);
  const [activeId, setActiveId] = useState<string | null>(null);
  const [renaming, setRenaming] = useState(false);
   const [pickerAt, setPickerAt] = useState<{ x: number; y: number } | null>(null);
@@ -195,7 +198,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  const [selected, setSelected] = useState<Set<string>>(new Set());
  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
  // Histórico volátil de desfazer: zera ao fechar o builder.
- const historyRef = useRef<Salesbot[][]>([]);
+ const historyRef = useRef<Salesbot[]>([]);
  const [undoDepth, setUndoDepth] = useState(0);
 
  // Offsets Y reais de cada porta (chave: blockId::optionId), preenchido pelas
@@ -261,16 +264,25 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
 
  async function loadBotForEditing(localId: string) {
   const request = ++selectionRequest.current;
-  await waitForSalesbotSync(localId);
-  if (request !== selectionRequest.current) return;
-  const full = await fetchCompleteBot(localId, request);
-  if (request !== selectionRequest.current) return;
-  setBots((prev) => prev.map((bot) => (bot.id === localId ? full : bot)));
-  setActiveId(localId);
-  setSelected(new Set());
-  setPan({ x: 200, y: 100 });
-  setScale(1);
-  return full;
+  setLoadingGraph(true);
+  try {
+   await waitForSalesbotSync(localId);
+   if (request !== selectionRequest.current) return;
+   const full = await fetchCompleteBot(localId, request);
+   if (request !== selectionRequest.current) return;
+   setBots((prev) => prev.map((bot) => (bot.id === localId ? full : bot)));
+   setActiveId(localId);
+   setSelected(new Set());
+   setPan({ x: 200, y: 100 });
+   setScale(1);
+   historyRef.current = [];
+   setUndoDepth(0);
+   return full;
+  } catch (error) {
+   if (request === selectionRequest.current) throw error;
+  } finally {
+   if (request === selectionRequest.current) setLoadingGraph(false);
+  }
  }
 
  useEffect(() => {
@@ -280,6 +292,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
    syncProofRef.current.clear();
    return;
   }
+  setLoadingGraph(true);
   setBots([]);
   setActiveId(null);
   syncProofRef.current.clear();
@@ -307,7 +320,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
   }
   (async () => {
    try {
-    const res = (await fetchRemoteBots()) as unknown as { bots: Salesbot[] };
+    const res = openingBots.current ? { bots: openingBots.current } : (await fetchRemoteBots()) as unknown as { bots: Salesbot[] };
     if (cancelled) return;
     if (!Array.isArray(res?.bots)) throw new Error("salesbot_list_invalid");
     const remote = [...res.bots].sort(
@@ -338,6 +351,8 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
      next = [draft, ...remote];
      nextActiveId = draft.id;
     } else if (nextActiveId) {
+     await waitForSalesbotSync(nextActiveId);
+     if (cancelled) return;
      const full = await fetchCompleteBot(nextActiveId, request);
      if (cancelled) return;
      next = remote.map((bot) => (bot.id === nextActiveId ? full : bot));
@@ -354,6 +369,8 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
        ? "O bot mudou durante o carregamento. Abra novamente."
        : "Não foi possível carregar o SalesBot com segurança.");
     }
+   } finally {
+    if (!cancelled && request === selectionRequest.current) setLoadingGraph(false);
    }
   })();
   return () => { cancelled = true; selectionRequest.current++; };
@@ -376,9 +393,16 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  }, [active, escopo]);
 
 
+ const dragCache = useRef<Salesbot[] | null>(null);
+
  function persist(next: Salesbot[], syncIds?: string[]) {
   setBots(next);
-  try { saveSalesbots(next); } catch { /* cache local nunca bloqueia persistência */ }
+  if (dragRef.current.mode === "block" && dragRef.current.historyPushed) {
+   dragCache.current = next;
+  } else {
+   dragCache.current = null;
+   saveSalesbots(next);
+  }
   const wanted = syncIds ? new Set(syncIds) : null;
   const toSync = wanted
    ? next.filter((b) => wanted.has(b.id))
@@ -574,7 +598,13 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
    const next = bots.filter((b) => b.id !== id);
    setBots(next);
    try { saveSalesbots(next); } catch { /* ignora */ }
-   if (id === activeId) setActiveId(next[0]?.id ?? null);
+   if (id === activeId) {
+    setActiveId(null);
+    if (next[0]) {
+     try { await loadBotForEditing(next[0].id); }
+     catch { toast.error("Não foi possível abrir o próximo Salesbot."); }
+    }
+   }
    setBotSwitcher(false);
    toast.success("Bot excluído.");
   } catch {
@@ -586,22 +616,23 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
 
  /** Histórico de desfazer (Ctrl+Z). Guarda snapshots da lista de bots antes de
   *  cada alteração. É volátil: some quando o builder é fechado. */
- function pushHistory(snapshot: Salesbot[]) {
-  historyRef.current = [...historyRef.current.slice(-49), JSON.parse(JSON.stringify(snapshot)) as Salesbot[]];
+ function pushHistory() {
+  if (!active) return;
+  historyRef.current = [...historyRef.current.slice(-49), active];
   setUndoDepth(historyRef.current.length);
  }
 
  function undo() {
   const prev = historyRef.current.pop();
   setUndoDepth(historyRef.current.length);
-  if (!prev) return;
+  if (!prev || prev.id !== activeId) return;
   setSelected(new Set());
-  persist(prev);
+  persist(bots.map((bot) => bot.id === prev.id ? prev : bot), [prev.id]);
  }
 
   function updateActive(mut: (b: Salesbot) => Salesbot, opts?: { history?: boolean }) {
   if (!active) return;
-  if (opts?.history !== false) pushHistory(bots);
+  if (opts?.history !== false) pushHistory();
   persist(
   bots.map((b) => (b.id === active.id? {...mut(b), updatedAt: new Date().toISOString() }: b)),
   );
@@ -1150,7 +1181,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  }
   // Um arraste inteiro = UMA entrada no histórico (snapshot da posição inicial).
   if (!d.historyPushed) {
-  pushHistory(bots);
+  pushHistory();
   d.historyPushed = true;
   }
   updateActive((b) => ({
@@ -1183,6 +1214,10 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  }
 
  function onCanvasMouseUp() {
+ if (dragCache.current) {
+  saveSalesbots(dragCache.current);
+  dragCache.current = null;
+ }
  dragRef.current = { mode: null, startX: 0, startY: 0 };
  setMarquee(null);
  }
@@ -1289,11 +1324,9 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  bots={bots}
  activeId={active.id}
  onPick={(id) => {
- setActiveId(id);
  setBotSwitcher(false);
- setSelected(new Set());
- setPan({ x: 200, y: 100 });
- setScale(1);
+ if (id === activeId && !loadingGraph) return;
+ void loadBotForEditing(id).catch(() => toast.error("Não foi possível abrir este Salesbot. Tente novamente."));
  }}
  onNew={() => {
  const bot: Salesbot = {
@@ -1302,6 +1335,10 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  blocks: [],
  updatedAt: new Date().toISOString(),
  };
+  selectionRequest.current++;
+  setLoadingGraph(false);
+  historyRef.current = [];
+  setUndoDepth(0);
   persist([bot,...bots], [bot.id]);
  setActiveId(bot.id);
  setBotSwitcher(false);
@@ -1314,7 +1351,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  )}
  </>
  ): (
- <span className="text-sm text-slate-400">Nenhum bot</span>
+ <span className="text-sm text-slate-400">{loadingGraph ? "Abrindo Salesbot…" : "Nenhum bot aberto"}</span>
  )}
  </div>
  <div className="flex items-center gap-3">
@@ -1428,6 +1465,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  </header>
 
  <div className="flex-1 relative min-h-0 overflow-hidden">
+ {loadingGraph && <div role="status" className="absolute inset-x-0 top-3 z-20 mx-auto w-fit rounded-md border bg-background px-3 py-2 text-sm shadow">Carregando o fluxo…</div>}
  {/* Canvas */}
  <div
  ref={canvasRef}
