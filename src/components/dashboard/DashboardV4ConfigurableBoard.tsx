@@ -263,23 +263,33 @@ export function DashboardV4ConfigurableBoard(props: Props) {
 
       {stock && stock.workspaceId === workspaceId && !hidden("product-catalog") && (
         <section aria-label="Valor em estoque" className="rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm sm:p-7">
-          <div className="grid gap-6 xl:grid-cols-2 xl:items-center">
-            <div className="min-w-0">
+          {stock.activeProducts > 0 && stock.activeProducts === stock.unknownStockProducts ? (
+            <div>
               <h2 className="text-sm font-semibold text-muted-foreground">Valor em estoque</h2>
-              <p className="mt-1 break-words text-3xl font-semibold tracking-tight tabular-nums text-primary sm:text-5xl">{formatStockCents(stock.valueCents)}</p>
+              <p className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">Saldo ainda não informado</p>
+              <p className="mt-3 text-sm text-muted-foreground">{stock.unknownStockProducts} {stock.unknownStockProducts === 1 ? "produto ativo aguarda" : "produtos ativos aguardam"} o cadastro da quantidade em estoque.</p>
             </div>
-            <dl className="grid gap-3 sm:grid-cols-3">
-              <div><dt className="text-sm text-muted-foreground">Em estoque</dt><dd className="text-2xl font-semibold tabular-nums">{stock.units.toLocaleString("pt-BR")} <span className="text-xs">un.</span></dd></div>
-              <div><dt className="text-sm text-muted-foreground">Estoque baixo</dt><dd className="text-2xl font-semibold tabular-nums text-amber-700 dark:text-amber-400">{stock.lowStock} <span className="text-xs">prod.</span></dd></div>
-              <div><dt className="text-sm text-muted-foreground">Sem estoque</dt><dd className="text-2xl font-semibold tabular-nums text-destructive">{stock.zeroStockProducts} <span className="text-xs">prod.</span></dd></div>
-            </dl>
-          </div>
-          <dl className="mt-6 grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
-            <div><dt className="text-sm text-muted-foreground">Custo do estoque</dt><dd className="text-xl font-semibold">{stock.costCents === null ? "Custo incompleto" : formatStockCents(stock.costCents)}</dd></div>
-            <div><dt className="text-sm text-muted-foreground">Lucro previsto</dt><dd className="text-xl font-semibold">{stock.profitCents === null ? "Aguardando custos" : formatStockCents(stock.profitCents)}</dd></div>
-          </dl>
-          {stock.unknownStockProducts > 0 && <p className="mt-3 text-xs text-muted-foreground">Produtos sem saldo informado: {stock.unknownStockProducts}. Os totais consideram os saldos conhecidos.</p>}
-          {stock.missingCosts > 0 && <p className="mt-2 text-xs text-muted-foreground">Produtos com saldo e sem custo cadastrado: {stock.missingCosts}.</p>}
+          ) : (
+            <>
+              <div className="grid gap-6 xl:grid-cols-2 xl:items-center">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-muted-foreground">Valor em estoque</h2>
+                  <p className="mt-1 break-words text-3xl font-semibold tracking-tight tabular-nums text-primary sm:text-5xl">{formatStockCents(stock.valueCents)}</p>
+                </div>
+                <dl className="grid gap-3 sm:grid-cols-3">
+                  <div><dt className="text-sm text-muted-foreground">Em estoque</dt><dd className="text-2xl font-semibold tabular-nums">{stock.units.toLocaleString("pt-BR")} <span className="text-xs">un.</span></dd></div>
+                  <div><dt className="text-sm text-muted-foreground">Estoque baixo</dt><dd className="text-2xl font-semibold tabular-nums text-amber-700 dark:text-amber-400">{stock.lowStock} <span className="text-xs">prod.</span></dd></div>
+                  <div><dt className="text-sm text-muted-foreground">Sem estoque</dt><dd className="text-2xl font-semibold tabular-nums text-destructive">{stock.zeroStockProducts} <span className="text-xs">prod.</span></dd></div>
+                </dl>
+              </div>
+              <dl className="mt-6 grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+                <div><dt className="text-sm text-muted-foreground">Custo do estoque</dt><dd className="text-xl font-semibold">{stock.costCents === null ? "Custo incompleto" : formatStockCents(stock.costCents)}</dd></div>
+                <div><dt className="text-sm text-muted-foreground">Lucro previsto</dt><dd className="text-xl font-semibold">{stock.profitCents === null ? "Aguardando custos" : formatStockCents(stock.profitCents)}</dd></div>
+              </dl>
+              {stock.unknownStockProducts > 0 && <p className="mt-3 text-xs text-muted-foreground">Produtos sem saldo informado: {stock.unknownStockProducts}. Os totais consideram os saldos conhecidos.</p>}
+              {stock.missingCosts > 0 && <p className="mt-2 text-xs text-muted-foreground">Produtos com saldo e sem custo cadastrado: {stock.missingCosts}.</p>}
+            </>
+          )}
         </section>
       )}
       <SectionHeading icon={ShoppingBag} eyebrow="Oferta" title="Catálogo e vendas por produto" description="O catálogo e o ranking comercial usam relações reais do CRM." />
