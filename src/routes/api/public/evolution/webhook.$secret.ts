@@ -842,6 +842,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                   await inboundTrace.run(correlation, () => dispatchInboundMessage(supabaseAdmin as unknown as never, {
                     workspaceId: sess.workspace_id,
                     leadId: route.leadId,
+                    inboundReceipt: { whatsapp_inbound_activity_id: correlation.activityId, whatsapp_inbound_message_id: messageId, whatsapp_inbound_session_id: sess.session_id },
                     text: body ?? mediaInfo?.label ?? "",
                     canal: "whatsapp",
                     canalId: sess.session_id,

@@ -6,7 +6,7 @@ type LeadOwner = {
   active_conversation_agent_version?: number | string;
 };
 type RunOwner = { id: string; status: string; stopped_at?: string | null; variables?: Record<string, unknown> | null };
-export type InboundResumeOptions = { onlyRunId?: string; onAgentClaimed?: (runId: string) => void };
+export type InboundResumeOptions = { inboundReceipt?: { whatsapp_inbound_activity_id: string; whatsapp_inbound_message_id: string; whatsapp_inbound_session_id: string }; onlyRunId?: string; onAgentClaimed?: (runId: string) => void };
 export type DirectAgentOwner = { id: string; phone: string; version: number };
 export type InboundOwnerDependencies = {
   resume: (options?: InboundResumeOptions) => Promise<void>;

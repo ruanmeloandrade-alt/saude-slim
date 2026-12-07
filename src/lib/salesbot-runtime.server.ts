@@ -3413,6 +3413,18 @@ export async function executeRun(supabaseAdmin: AnySb, runInput: string | RunRow
   if (!run) return;
   if (run.status === "finished" || run.status === "error") return;
 
+  const currentTrace = inboundTrace.getStore();
+  if (currentTrace && currentTrace.workspaceId !== run.workspace_id) throw new Error("salesbot_run_workspace_mismatch");
+  const receipt = run.variables ?? {};
+  if (!currentTrace && typeof receipt.whatsapp_inbound_activity_id === "string"
+    && typeof receipt.whatsapp_inbound_message_id === "string"
+    && typeof receipt.whatsapp_inbound_session_id === "string" && run.lead_id) {
+    const tracedRun = run;
+    return inboundTrace.run({ workspaceId: run.workspace_id, sessionId: receipt.whatsapp_inbound_session_id,
+      messageId: receipt.whatsapp_inbound_message_id, activityId: receipt.whatsapp_inbound_activity_id,
+      leadId: run.lead_id }, () => executeRun(supabaseAdmin, tracedRun));
+  }
+  if (currentTrace) console.info("[whatsapp-route]", JSON.stringify({ ...currentTrace, phase: "run_execution", runId: run.id, runLeadId: run.lead_id }));
   const blocks = await loadBlocks(supabaseAdmin, run.salesbot_id);
   const lead = await loadLead(supabaseAdmin, run.lead_id, run.workspace_id);
   if (!lead) {
@@ -4723,6 +4735,10 @@ export async function resumeRunsOnInboundMessage(
       if (!acceptsInbound) continue;
     }
     // --- Modo Agente IA: se a run está em posse de um agente, deixamos ele responder ---
+    if (params.inboundReceipt) {
+      r.variables = { ...(r.variables ?? {}), ...params.inboundReceipt };
+      console.info("[whatsapp-route]", JSON.stringify({ phase: "resume_candidate", workspaceId: params.workspaceId, leadId: params.leadId, runId: r.id, ...params.inboundReceipt }));
+    }
     const vars0 = (r.variables ?? {}) as Record<string, unknown>;
     const iaAgentId = typeof vars0.ia_agent_id === "string" ? vars0.ia_agent_id : "";
     if (iaAgentId) {
@@ -5294,6 +5310,7 @@ export async function dispatchInboundMessage(
     canalId?: string;
     mediaType?: "audio" | "imagem" | "video" | "documento" | null;
     isFirstMessage?: boolean;
+    inboundReceipt?: { whatsapp_inbound_activity_id: string; whatsapp_inbound_message_id: string; whatsapp_inbound_session_id: string };
     /** Grupos: telefone/nome de quem enviou a mensagem dentro do grupo. */
     senderPhone?: string | null;
     senderName?: string | null;
