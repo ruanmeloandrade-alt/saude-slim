@@ -48,3 +48,30 @@ export function withEvolutionDispatchStatus(
   if (status === "dispatched") next.inbound_dispatched_at = new Date().toISOString();
   return next;
 }
+
+/** Use only pairs explicitly supplied in provider message keys for this exact session. */
+export async function findRecordedEvolutionAlternate(
+  db: Pick<typeof supabaseAdmin, "from">,
+  workspaceId: string,
+  sessionId: string,
+  lid: string,
+): Promise<string | null> {
+  if (!/^\d+(?::\d+)?@lid$/.test(lid)) return null;
+  const pair = (ascending: boolean) => db.from("whatsapp_web_messages")
+    .select("to_jid, alternate:raw->data->key->>remoteJidAlt")
+    .eq("workspace_id", workspaceId)
+    .eq("session_id", sessionId)
+    .eq("remote_jid", lid)
+    .eq("raw->data->key->>remoteJid", lid)
+    .like("raw->data->key->>remoteJidAlt", "%@s.whatsapp.net")
+    .not("to_jid", "is", null)
+    .order("to_jid", { ascending })
+    .limit(1)
+    .maybeSingle();
+  const [first, last] = await Promise.all([pair(true), pair(false)]);
+  if (first.error || last.error) throw new Error("Falha ao consultar vínculo de identidade do WhatsApp.");
+  const a = first.data;
+  const b = last.data;
+  if (!a?.to_jid || !b || a.to_jid !== b.to_jid || a.to_jid !== a.alternate || b.to_jid !== b.alternate) return null;
+  return a.to_jid;
+}

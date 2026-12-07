@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
+import { findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
 
 describe("Evolution inbound lifecycle", () => {
   it("does not start automation on recovered history, including provider replay", () => {
@@ -65,5 +65,43 @@ describe("first persisted inbound", () => {
     expect(await Promise.all([first("a"), first("b")])).toEqual([true, false]);
     expect(await first(null)).toBe(false);
     await expect(isFirstPersistedInbound(db, "missing", "lead", "a")).rejects.toThrow();
+  });
+});
+
+describe("recorded Evolution identity pair", () => {
+  const lid = "910000012345@lid";
+  const number = "5521999990123@s.whatsapp.net";
+  const base = { workspace_id: "w", session_id: "s", remote_jid: lid, to_jid: number, alternate: number };
+  function lookup(rows: (typeof base)[]) {
+    const db = { from() {
+      let matched = [...rows];
+      return {
+        select() { return this; },
+        eq(key: string, value: string) {
+          const field = key === "raw->data->key->>remoteJid" ? "remote_jid" : key as keyof typeof base;
+          matched = matched.filter(row => row[field] === value);
+          return this;
+        },
+        like() { matched = matched.filter(row => row.alternate.endsWith("@s.whatsapp.net")); return this; },
+        not() { return this; },
+        order(_key: string, options: {ascending: boolean}) {
+          matched.sort((a,b) => a.to_jid.localeCompare(b.to_jid) * (options.ascending ? 1 : -1));
+          return this;
+        },
+        limit() { return this; },
+        maybeSingle() { return { data: matched[0] ?? null, error: null }; },
+      };
+    }} as unknown as Parameters<typeof findRecordedEvolutionAlternate>[0];
+    return findRecordedEvolutionAlternate(db, "w", "s", lid);
+  }
+  it("accepts a consistent exact pair inside the same workspace and session", async () => {
+    expect(await lookup([base, base])).toBe(number);
+    expect(await lookup([{ ...base, workspace_id: "other" }, { ...base, session_id: "other" }])).toBeNull();
+  });
+  it("leaves unknown, unverified and conflicting pairs unresolved", async () => {
+    expect(await lookup([])).toBeNull();
+    expect(await lookup([{ ...base, alternate: "111111111@lid" }])).toBeNull();
+    const other = "5521988880123@s.whatsapp.net";
+    expect(await lookup([base, { ...base, to_jid: other, alternate: other }])).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { InboundLeadUnavailableError } from "@/lib/slim-inbound-owner.core";
 import { createFileRoute } from "@tanstack/react-router";
 import { renderSVG } from "uqr";
 import { normalizeEvolutionParticipantPhone } from "@/lib/salesbot-group-actions.server";
-import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
+import { findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
 import { slimDeferredInboundMediaUrl, slimEvolutionMessageSnapshot } from "@/lib/slim-inbound-media.core";
 import {
   conversationKey,
@@ -332,10 +332,22 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               messageTimestamp?: number;
             };
             const remoteJid = msg.key?.remoteJid ?? "";
-            const routableIdentity = whatsappIdentityFromEvolutionJids(
+            let routableIdentity = whatsappIdentityFromEvolutionJids(
               remoteJid,
               msg.key?.remoteJidAlt,
             );
+            let historicalPair = false;
+            if (!routableIdentity && remoteJid.endsWith("@lid") && !msg.key?.remoteJidAlt && !msg.key?.fromMe) {
+              try {
+                const alternate = await findRecordedEvolutionAlternate(supabaseAdmin, sess.workspace_id, sess.session_id, remoteJid);
+                routableIdentity = whatsappIdentityFromEvolutionJids(remoteJid, alternate);
+                historicalPair = Boolean(routableIdentity);
+              } catch {
+                // Persist the original inbound below, and request a retry for the failed lookup.
+                processingErrors++;
+                console.warn("[evolution-webhook] falha na consulta de associação LID da sessão");
+              }
+            }
             const routableRemoteJid = routableIdentity?.remoteJid ?? remoteJid;
             const unresolvedLid =
               remoteJid.trim().toLowerCase().endsWith("@lid") && !routableIdentity;
@@ -441,7 +453,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 raw: slimEvolutionMessageSnapshot(payload, itemObj, mediaInfo),
                 received_at: receivedAt,
               },
-              { onConflict: "workspace_id,message_id" },
+              { onConflict: "workspace_id,message_id", ignoreDuplicates: historicalPair },
             );
 
             if (messageWriteError) {
