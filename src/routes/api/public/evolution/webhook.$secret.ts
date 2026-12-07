@@ -1,3 +1,4 @@
+import { InboundLeadUnavailableError } from "@/lib/slim-inbound-owner.core";
 import { createFileRoute } from "@tanstack/react-router";
 import { renderSVG } from "uqr";
 import { normalizeEvolutionParticipantPhone } from "@/lib/salesbot-group-actions.server";
@@ -837,7 +838,16 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                       .eq("lead_id", resolvedLeadId);
                     inboundActivityPayload = nextPayload;
                   }
-                  console.warn("[salesbot] dispatch fail:", message);
+                  if (e instanceof InboundLeadUnavailableError) {
+                    console.warn("[salesbot] dispatch fail: lead unavailable", {
+                      phase: e.phase,
+                      workspaceId: sess.workspace_id,
+                      leadId: resolvedLeadId,
+                      activityId: inboundActivityId,
+                    });
+                  } else {
+                    console.warn("[salesbot] dispatch fail:", message);
+                  }
                 }
               }
             } catch (e) {
