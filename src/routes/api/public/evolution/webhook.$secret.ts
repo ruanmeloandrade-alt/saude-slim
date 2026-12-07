@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { renderSVG } from "uqr";
 import { normalizeEvolutionParticipantPhone } from "@/lib/salesbot-group-actions.server";
-import { shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
+import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
 import { slimDeferredInboundMediaUrl, slimEvolutionMessageSnapshot } from "@/lib/slim-inbound-media.core";
 import {
   conversationKey,
@@ -803,14 +803,9 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                     document: "documento",
                   };
                   const mediaType = mediaInfo?.kind ? mediaKindMap[mediaInfo.kind] ?? null : null;
-                  // primeira mensagem inbound: conta atividades anteriores do lead
-                  const { count: prevInCount } = await supabaseAdmin
-                    .from("lead_activities")
-                    .select("id", { count: "exact", head: true })
-                    .eq("workspace_id", sess.workspace_id)
-                    .eq("lead_id", resolvedLeadId)
-                    .eq("type", "message_in");
-                  const isFirstMessage = (prevInCount ?? 0) <= 1;
+                  const isFirstMessage = await isFirstPersistedInbound(
+                    supabaseAdmin, sess.workspace_id, resolvedLeadId, inboundActivityId,
+                  );
                   const { dispatchInboundMessage } = await import("@/lib/salesbot-runtime.server");
                   await dispatchInboundMessage(supabaseAdmin as unknown as never, {
                     workspaceId: sess.workspace_id,

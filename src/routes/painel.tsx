@@ -56,8 +56,10 @@ function DashboardPage() {
 
   const loaderInput = { ...rules, date_from: period.from ?? undefined, date_to: period.to ?? undefined, period_label: period.label };
   const dashboardQuery = useQuery({ queryKey: ["dashboard", "Saúde Slim", rules, period.from, period.to], queryFn: () => loadDashboard({ data: loaderInput }), retry: 1, staleTime: 30_000 });
+  const workspaceQuery = useQuery({ queryKey: ["active-workspace", "dashboard-v4"], queryFn: () => loadWorkspace(), staleTime: 5 * 60_000 });
   const v4LiveQuery = useQuery({
-    queryKey: ["dashboard", "v4-live", rules.venda_ganha_pipeline_id, rules.venda_ganha_stage_id, period.from, period.to],
+    enabled: Boolean(workspaceQuery.data?.id),
+    queryKey: ["dashboard", "v4-live", workspaceQuery.data?.id, rules.venda_ganha_pipeline_id, rules.venda_ganha_stage_id, period.from, period.to],
     queryFn: () => loadV4Live({ data: { venda_ganha_pipeline_id: rules.venda_ganha_pipeline_id || undefined, venda_ganha_stage_id: rules.venda_ganha_stage_id || undefined, date_from: period.from ?? undefined, date_to: period.to ?? undefined } }),
     retry: 1,
     staleTime: 30_000,
@@ -68,7 +70,6 @@ function DashboardPage() {
     retry: 1,
     staleTime: 30_000,
   });
-  const workspaceQuery = useQuery({ queryKey: ["active-workspace", "dashboard-v4"], queryFn: () => loadWorkspace(), staleTime: 5 * 60_000 });
   const trackingQuery = useQuery({
     queryKey: ["dashboard", "tracking-overview", workspaceQuery.data?.id],
     queryFn: () => loadTracking({ data: { workspaceId: workspaceQuery.data!.id } }),

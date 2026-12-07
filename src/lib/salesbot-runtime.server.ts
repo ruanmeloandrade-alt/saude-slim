@@ -1,3 +1,4 @@
+import { prepareSalesbotVoice } from "./salesbot-voice.server";
 // Executor server-only do Salesbot. Multi-tenant: cada run é ligada a
 // workspace_id + salesbot_id + lead_id e só toca dados do próprio workspace.
 //
@@ -2421,7 +2422,7 @@ async function sendWhatsappMedia(
       ? `${base}/message/sendWhatsAppAudio/${encodeURIComponent(c.instance_name)}`
       : `${base}/message/sendMedia/${encodeURIComponent(c.instance_name)}`;
     const body = sendAsVoice
-      ? { number: target, audio: mediaUrl, encoding: true }
+      ? { number: target, audio: (await prepareSalesbotVoice(workspaceId, mediaPath, mediaUrl)).toString("base64"), encoding: false }
       : {
           number: target,
           mediatype: mediaKind === "audio" ? "document" : mediaKind, // image | video | document
