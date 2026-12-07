@@ -1,3 +1,4 @@
+import { inboundTrace, readInboxRoute } from "@/lib/slim-whatsapp-trace.server";
 import { InboundLeadUnavailableError } from "@/lib/slim-inbound-owner.core";
 import { createFileRoute } from "@tanstack/react-router";
 import { renderSVG } from "uqr";
@@ -258,11 +259,13 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               .from("whatsapp_web_messages")
               .select("sender_phone, remote_jid, to_jid")
               .eq("message_id", upd.key.id)
+              .eq("session_id", sess.session_id)
               .eq("workspace_id", sess.workspace_id)
               .maybeSingle();
             const delivery = await supabaseAdmin.rpc("slim_update_whatsapp_delivery" as never, {
               _workspace:sess.workspace_id,_session:sess.session_id,_message:upd.key.id,_status:normalizedStatus,
             } as never);
+            console.info("[whatsapp-route]", JSON.stringify({ phase: delivery.error ? "delivery_update_failed" : "delivery_update", workspaceId: sess.workspace_id, sessionId: sess.session_id, outboundId: upd.key.id, status: normalizedStatus }));
             if(delivery.error)throw new Error('Falha ao registrar estado de entrega.');
             if (normalizedStatus === "read" || normalizedStatus === "played") {
               const tracked = trackedMessage as {
@@ -283,8 +286,8 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                     ? ""
                     : (tracked?.sender_phone ?? "").replace(/\D/g, "");
               if (phone) {
-                const { data: lead } = await supabaseAdmin.from("leads")
-                  .select("id").eq("workspace_id", sess.workspace_id).eq("phone_normalized", phone).maybeSingle();
+                const { findSlimContact } = await import("@/lib/slim-contact-identity.core");
+                const lead = await findSlimContact(supabaseAdmin as never, sess.workspace_id, phone, sess.session_id);
                 const leadId = (lead as { id?: string } | null)?.id;
                 if (leadId) {
                   const { resumeRunsOnMediaEvent } = await import("@/lib/salesbot-runtime.server");
@@ -438,6 +441,10 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               : new Date().toISOString();
             const messageId = msg.key?.id ?? `wh-${Date.now()}-${processed}`;
 
+            const routeKey = { workspaceId: sess.workspace_id, sessionId: sess.session_id, messageId };
+            const trace = (phase: string, details: Record<string, unknown> = {}) =>
+              console.info("[whatsapp-route]", JSON.stringify({ ...routeKey, phase, ...details }));
+            if (!msg.key?.fromMe) trace("received");
             const { error: messageWriteError } = await supabaseAdmin.from("whatsapp_web_messages").upsert(
               {
                 workspace_id: sess.workspace_id,
@@ -459,6 +466,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
             );
 
             if (messageWriteError) {
+              trace("message_write_failed");
               processingErrors++;
               console.error("[evolution-webhook] message persistence failed", {
                 event,
@@ -694,16 +702,20 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 const whatsappMsgId = msg.key?.id ?? null;
                 let alreadyLogged = false;
                 if (whatsappMsgId) {
-                  const { data: dup } = await supabaseAdmin
+                  const { data: dup, error: duplicateError } = await supabaseAdmin
                     .from("lead_activities")
-                    .select("id, payload")
+                    .select("id, lead_id, payload")
                     .eq("workspace_id", sess.workspace_id)
-                    .eq("lead_id", resolvedLeadId)
-                    .contains("payload", { whatsapp_message_id: whatsappMsgId })
-                    .limit(1)
+                    .eq("type", msg.key?.fromMe ? "message_out" : "message_in")
+                    .contains("payload", { whatsapp_message_id: whatsappMsgId, whatsapp_session_id: sess.session_id })
                     .maybeSingle();
-                  const duplicate = dup as { id?: string; payload?: Record<string, unknown> | null } | null;
+                  if (duplicateError) throw new Error("inbox_duplicate_check_failed");
+                  const duplicate = dup as { id?: string; lead_id?: string; payload?: Record<string, unknown> | null } | null;
                   alreadyLogged = !!duplicate?.id;
+                  if (duplicate?.lead_id) {
+                    trace("existing_activity", { lookupLeadId: resolvedLeadId, inboxLeadId: duplicate.lead_id, activityId: duplicate.id });
+                    resolvedLeadId = duplicate.lead_id;
+                  }
                   inboundActivityId = duplicate?.id ?? null;
                   inboundActivityPayload = duplicate?.payload ?? null;
                   freshInboundForLead = shouldDispatchEvolutionInbound({
@@ -808,6 +820,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 }
               }
 
+              if (!isGroup && !msg.key?.fromMe) trace("inbox", { leadId: resolvedLeadId, activityId: inboundActivityId, fresh: freshInboundForLead, held: recoveryReviewHeld, unresolvedLid });
               // Dispatcher Salesbot, inbound do lead dispara/retoma bots.
               // NUNCA chamar para grupos (o fluxo de grupo já tratou acima).
               if (resolvedLeadId && !isGroup && !msg.key?.fromMe && freshInboundForLead && !recoveryReviewHeld) {
@@ -819,19 +832,23 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                     document: "documento",
                   };
                   const mediaType = mediaInfo?.kind ? mediaKindMap[mediaInfo.kind] ?? null : null;
-                  const isFirstMessage = await isFirstPersistedInbound(
-                    supabaseAdmin, sess.workspace_id, resolvedLeadId, inboundActivityId,
+                  const route = await readInboxRoute(supabaseAdmin, sess.workspace_id, sess.session_id, messageId, inboundActivityId);
+                  const correlation = { ...routeKey, activityId: inboundActivityId!, leadId: route.leadId };
+                  trace("dispatch_start", { lookupLeadId: resolvedLeadId, ...route, activityId: inboundActivityId });
+                  const isFirstMessage = route.leadId === route.inboxLeadId && await isFirstPersistedInbound(
+                    supabaseAdmin, sess.workspace_id, route.leadId, inboundActivityId,
                   );
                   const { dispatchInboundMessage } = await import("@/lib/salesbot-runtime.server");
-                  await dispatchInboundMessage(supabaseAdmin as unknown as never, {
+                  await inboundTrace.run(correlation, () => dispatchInboundMessage(supabaseAdmin as unknown as never, {
                     workspaceId: sess.workspace_id,
-                    leadId: resolvedLeadId,
+                    leadId: route.leadId,
                     text: body ?? mediaInfo?.label ?? "",
                     canal: "whatsapp",
                     canalId: sess.session_id,
                     mediaType,
                     isFirstMessage,
-                  });
+                  }));
+                  trace("dispatch_returned", correlation);
                   if (inboundActivityId) {
                     const nextPayload = withEvolutionDispatchStatus(inboundActivityPayload ?? {}, "dispatched");
                     await supabaseAdmin.from("lead_activities")
@@ -844,6 +861,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 } catch (e) {
                   processingErrors++;
                   const message = e instanceof Error ? e.message : String(e);
+                  trace("dispatch_failed", { lookupLeadId: resolvedLeadId, activityId: inboundActivityId, reason: e instanceof InboundLeadUnavailableError ? e.phase : /^(inbox_\w+)$/.test(message) ? message : "dispatcher_error" });
                   if (inboundActivityId) {
                     const nextPayload = withEvolutionDispatchStatus(inboundActivityPayload ?? {}, "error", message);
                     await supabaseAdmin.from("lead_activities")
@@ -867,6 +885,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               }
             } catch (e) {
               processingErrors++;
+              trace("inbox_processing_failed");
               console.warn("[evolution-webhook] lead processing failed:", e instanceof Error ? e.message : e);
             }
             processed++;

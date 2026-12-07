@@ -1,3 +1,4 @@
+import { inboundTrace, recordOutboundReceipt } from "./slim-whatsapp-trace.server";
 import { prepareSalesbotVoice } from "./salesbot-voice.server";
 // Executor server-only do Salesbot. Multi-tenant: cada run é ligada a
 // workspace_id + salesbot_id + lead_id e só toca dados do próprio workspace.
@@ -856,6 +857,7 @@ export async function sendWhatsappText(
       return { ok: false, error: `Evolution ${resp.status}: ${bodyText.slice(0, 200)}` };
     }
     const j = await resp.json().catch(() => null) as { key?: { id?: string } } | null;
+    recordOutboundReceipt(workspaceId, sessId, j?.key?.id);
     return { ok: true, messageId: j?.key?.id ?? null };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -923,6 +925,7 @@ async function sendWhatsappButtons(
       return { ok: false, error: `Evolution ${resp.status}: ${bodyText.slice(0, 200)}` };
     }
     const j = await resp.json().catch(() => null) as { key?: { id?: string } } | null;
+    recordOutboundReceipt(workspaceId, sessId, j?.key?.id);
     return { ok: true, messageId: j?.key?.id ?? null };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -2444,6 +2447,7 @@ async function sendWhatsappMedia(
     if (sendAsVoice && !j?.key?.id) {
       return { ok: false, error: "Evolution não confirmou a mensagem de voz" };
     }
+    recordOutboundReceipt(workspaceId, sessId, j?.key?.id);
     return { ok: true, messageId: j?.key?.id ?? null, mediaUrl };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -5439,13 +5443,15 @@ export async function dispatchInboundMessage(
     }
     if (!matched) continue;
 
-    await startSalesbotRun(supabaseAdmin, {
+    const source = inboundTrace.getStore();
+    const runId = await startSalesbotRun(supabaseAdmin, {
       workspaceId: params.workspaceId,
       salesbotId: bot.id,
       leadId: params.leadId,
-      initialVariables: { last_message: text, trigger: matched.kind, canal },
+      initialVariables: { last_message: text, trigger: matched.kind, canal, ...(source ? { whatsapp_inbound_activity_id: source.activityId, whatsapp_inbound_message_id: source.messageId, whatsapp_inbound_session_id: source.sessionId } : {}) },
       delaySeconds: computeDelaySecondsFromGatilho(matched),
     });
+    if (source) console.info("[whatsapp-route]", JSON.stringify({ ...source, phase: runId ? "bot_started" : "bot_start_skipped", botId: bot.id, runId }));
   }
 }
 

@@ -1,3 +1,4 @@
+import { readInboxRoute } from "../slim-whatsapp-trace.server";
 import { describe, expect, it } from "vitest";
 import { rememberEvolutionPair, findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
 
@@ -96,5 +97,45 @@ describe("recorded Evolution identity pairs", () => {
     expect(await findRecordedEvolutionAlternate(table,"live","s",lid)).toEqual({alternate:phone,originalStored:false});
     rememberEvolutionPair("live","s",lid,"5521988880000@s.whatsapp.net");
     expect((await findRecordedEvolutionAlternate(table,"live","s",lid)).alternate).toBeNull();
+  });
+});
+
+describe("persisted Inbox routing", () => {
+  const rows = {
+    lead_activities: [
+      {id:"a1",workspace_id:"slim",lead_id:"s-old",type:"message_in",payload:{whatsapp_message_id:"same",whatsapp_session_id:"s1"}},
+      {id:"a2",workspace_id:"lobo",lead_id:"l-live",type:"message_in",payload:{whatsapp_message_id:"same",whatsapp_session_id:"l1"}},
+    ],
+    leads: [
+      {id:"s-old",workspace_id:"slim",merged_into_id:"s-live"},
+      {id:"s-live",workspace_id:"slim",status:"active"},
+      {id:"l-live",workspace_id:"lobo",status:"active"},
+    ],
+  };
+  function database(tables: Record<string, any[]>) {
+    return { from(table: string) {
+      let values = tables[table];
+      const query = {
+        select: () => query,
+        eq: (key:string, value:string) => { values=values.filter(row=>row[key]===value); return query; },
+        contains: (key:string, value:Record<string,string>) => {
+          values=values.filter(row=>Object.entries(value).every(([k,v])=>row[key]?.[k]===v)); return query;
+        },
+        maybeSingle: async () => ({data: values.length===1 ? values[0] : null}),
+      };
+      return query;
+    }};
+  }
+  it("routes the same provider ID in two workspaces to their own Inbox contacts", async () => {
+    const db=database(rows);
+    expect((await readInboxRoute(db,"slim","s1","same","a1")).leadId).toBe("s-live");
+    expect((await readInboxRoute(db,"lobo","l1","same","a2")).leadId).toBe("l-live");
+    await expect(readInboxRoute(db,"slim","l1","same","a2")).rejects.toThrow("scope_mismatch");
+    await expect(readInboxRoute(db,"slim","l1","same","a1")).rejects.toThrow("scope_mismatch");
+  });
+  it("never follows a merge across workspaces or starts a bot without an activity", async () => {
+    const db=database({...rows,leads:rows.leads.map(row=>row.id==="s-old"?{...row,merged_into_id:"l-live"}:row)});
+    await expect(readInboxRoute(db,"slim","s1","same","a1")).rejects.toThrow("contact_unavailable");
+    await expect(readInboxRoute(db,"slim","s1","same",null)).rejects.toThrow("activity_missing");
   });
 });
