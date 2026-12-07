@@ -1,3 +1,4 @@
+import { inboxBackfillMatcher } from "./inbox-backfill-identity";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { leadCustomFieldInput, leadCustomFieldRecord } from "@/lib/lead-custom-field-schema";
@@ -1960,33 +1961,50 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
       }
     }
 
-    // Dedupe: mensagens já viradas em lead_activities
-    // - por whatsapp_message_id (fonte principal)
-    // - por chave composta (lead_id|from_me|text|minuto), absorve envios antigos que
-    //   entraram sem o id do webhook (ex.: local-<ts>).
-    const leadIds = Array.from(new Set(Array.from(leadByPhone.values())));
-    const seenById = new Set<string>();
-    const seenByComposite = new Set<string>();
-    const compositeKey = (leadId: string, fromMe: boolean, text: string, iso: string) =>
-      `${leadId}|${fromMe ? "1" : "0"}|${text.trim().slice(0, 200)}|${iso.slice(0, 16)}`;
-    if (leadIds.length > 0) {
-      const { data: acts } = await sb
-        .from("lead_activities")
-        .select("lead_id, type, payload, occurred_at")
-        .in("lead_id", leadIds)
-        .in("type", ["message_in", "message_out"]);
-      for (const a of (acts ?? []) as Array<{
-        lead_id: string;
-        type: string;
-        payload: Record<string, unknown> | null;
-        occurred_at: string;
-      }>) {
-        const id = a.payload?.whatsapp_message_id as string | undefined;
-        if (id) seenById.add(id);
-        const text = (a.payload?.text as string | undefined) ?? "";
-        seenByComposite.add(compositeKey(a.lead_id, a.type === "message_out", text, a.occurred_at));
+    const matcher = inboxBackfillMatcher();
+    const leadIds = Array.from(new Set(leadByPhone.values()));
+    // Only read identities present in this provider page. For historical messages
+    // without a provider ID, read the minute range in which a fallback is possible.
+    const providerIds = [...new Set(rows.map((message) => message.message_id))];
+    const times = rows.map((message) => Date.parse(message.received_at)).filter(Number.isFinite);
+    const minuteStart = times.length ? new Date(Math.floor(Math.min(...times) / 60_000) * 60_000).toISOString() : cutoff;
+    const minuteEnd = times.length ? new Date((Math.floor(Math.max(...times) / 60_000) + 1) * 60_000).toISOString() : cutoff;
+
+    async function readIdentities(ids: string[], legacy: boolean) {
+      for (let offset = 0; offset < ids.length; offset += 80) {
+        const batch = ids.slice(offset, offset + 80);
+        let cursor: string | null = null;
+        while (true) {
+          const fields = "id,lead_id,type,provider_id:payload->>whatsapp_message_id,session:payload->>whatsapp_session_id,old_session:payload->>session_id";
+          let query = sb.from("lead_activities")
+            .select(legacy ? fields + ",occurred_at,text:payload->>text" : fields)
+            .eq("workspace_id", wsId)
+            .in("type", ["message_in", "message_out"])
+            .order("id").limit(500);
+          if (legacy) {
+            query = query.in("lead_id", batch)
+              .gte("occurred_at", minuteStart).lt("occurred_at", minuteEnd)
+              .or("payload->>whatsapp_message_id.is.null,payload->>whatsapp_message_id.like.local-*,payload->>whatsapp_message_id.eq.\"\"");
+          } else {
+            query = query.in("payload->>whatsapp_message_id", batch);
+          }
+          if (cursor) query = query.gt("id", cursor);
+          const { data: page, error } = await query;
+          if (error) throw new Error("Não foi possível conferir o histórico antes da sincronização.");
+          for (const activity of page ?? []) {
+            matcher.remember({
+              leadId: activity.lead_id, fromMe: activity.type === "message_out",
+              providerId: activity.provider_id, session: activity.session ?? activity.old_session ?? null,
+              text: activity.text ?? "", time: activity.occurred_at ?? "",
+            });
+          }
+          if (!page || page.length < 500) break;
+          cursor = page[page.length - 1].id;
+        }
       }
     }
+    await readIdentities(providerIds, false);
+    if (times.length) await readIdentities(leadIds, true);
 
     // Backfill de atividades
     const toInsert: Array<Record<string, unknown>> = [];
@@ -1997,6 +2015,7 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
       const latest = arr[0];
       if (latest)
         latestByLead.set(leadId, { fromMe: latest.from_me, receivedAt: latest.received_at, sessionId: latest.session_id });
+      const distinctSessions = new Set(arr.map((entry) => entry.session_id));
       for (const m of arr) {
         const messageIdentity =
           whatsappIdentityFromJid(m.remote_jid) ?? whatsappIdentityFromJid(m.to_jid);
@@ -2010,9 +2029,10 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
         const duration = Number.NaN;
         const text = m.body ?? (typedMedia ? mediaTextLabel(typedMedia, fileName) : null);
         if (!text && !m.media_url) continue;
-        if (seenById.has(m.message_id)) continue;
-        const ck = compositeKey(leadId, m.from_me, text ?? "", m.received_at);
-        if (seenByComposite.has(ck)) continue;
+        if (!matcher.needsInsert({
+          leadId, fromMe: m.from_me, providerId: m.message_id, session: m.session_id,
+          text: text ?? "", time: m.received_at,
+        }, distinctSessions.size === 1)) continue;
         toInsert.push({
           workspace_id: wsId,
           lead_id: leadId,
@@ -2035,8 +2055,6 @@ export const syncWhatsAppInbox = createServerFn({ method: "POST" })
           },
           occurred_at: m.received_at,
         });
-        seenById.add(m.message_id);
-        seenByComposite.add(ck);
       }
     }
 

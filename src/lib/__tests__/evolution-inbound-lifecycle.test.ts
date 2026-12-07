@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
+import { rememberEvolutionPair, findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
 
 describe("Evolution inbound lifecycle", () => {
   it("does not start automation on recovered history, including provider replay", () => {
@@ -65,5 +65,36 @@ describe("first persisted inbound", () => {
     expect(await Promise.all([first("a"), first("b")])).toEqual([true, false]);
     expect(await first(null)).toBe(false);
     await expect(isFirstPersistedInbound(db, "missing", "lead", "a")).rejects.toThrow();
+  });
+});
+
+describe("recorded Evolution identity pairs", () => {
+  const lid = "910000012345@lid";
+  const phone = "5521999990123@s.whatsapp.net";
+  function db(rows: Array<{workspace_id:string;session_id:string;message_id:string;primary:string;alternate:string}>) {
+    return {from() {
+      let matches = rows;
+      return {
+        select() { return this; },
+        eq(key:keyof typeof rows[number], value:string) { matches=matches.filter(row=>row[key]===value); return this; },
+        maybeSingle() { return {data:matches[0]??null,error:null}; }
+      };
+    }} as unknown as Parameters<typeof findRecordedEvolutionAlternate>[0];
+  }
+  it("requires the same workspace, session and provider ID for a persisted pair", async () => {
+    const table = db([{ workspace_id:"proof",session_id:"s",message_id:"m",primary:phone,alternate:lid }]);
+    expect((await findRecordedEvolutionAlternate(table,"proof","s",lid,"other")).alternate).toBeNull();
+    expect(await findRecordedEvolutionAlternate(table,"proof","s",lid,"m")).toEqual({alternate:phone,originalStored:true});
+    expect((await findRecordedEvolutionAlternate(table,"foreign","s",lid,"m")).alternate).toBeNull();
+    expect((await findRecordedEvolutionAlternate(table,"proof","foreign",lid,"m")).alternate).toBeNull();
+  });
+  it("accepts only an observed, non-conflicting pair in the same session", async () => {
+    const table=db([]);
+    rememberEvolutionPair("live","s",lid,"1111222333@lid");
+    expect((await findRecordedEvolutionAlternate(table,"live","s",lid)).alternate).toBeNull();
+    rememberEvolutionPair("live","s",lid,phone);
+    expect(await findRecordedEvolutionAlternate(table,"live","s",lid)).toEqual({alternate:phone,originalStored:false});
+    rememberEvolutionPair("live","s",lid,"5521988880000@s.whatsapp.net");
+    expect((await findRecordedEvolutionAlternate(table,"live","s",lid)).alternate).toBeNull();
   });
 });

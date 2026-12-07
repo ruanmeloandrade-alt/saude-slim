@@ -2,7 +2,7 @@ import { InboundLeadUnavailableError } from "@/lib/slim-inbound-owner.core";
 import { createFileRoute } from "@tanstack/react-router";
 import { renderSVG } from "uqr";
 import { normalizeEvolutionParticipantPhone } from "@/lib/salesbot-group-actions.server";
-import { isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
+import { rememberEvolutionPair, findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "@/lib/evolution-inbound-lifecycle";
 import { slimDeferredInboundMediaUrl, slimEvolutionMessageSnapshot } from "@/lib/slim-inbound-media.core";
 import {
   conversationKey,
@@ -309,6 +309,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
           let processed = 0;
           let skipped = 0;
           let processingErrors = 0;
+          let resolvedHistoricalLids = 0;
           let savedInbound = 0;
           let savedOutbound = 0;
 
@@ -332,10 +333,23 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               messageTimestamp?: number;
             };
             const remoteJid = msg.key?.remoteJid ?? "";
-            const routableIdentity = whatsappIdentityFromEvolutionJids(
+            let routableIdentity = whatsappIdentityFromEvolutionJids(
               remoteJid,
               msg.key?.remoteJidAlt,
             );
+            let originalPairStored = false;
+            if (!routableIdentity && remoteJid.endsWith("@lid") && !msg.key?.remoteJidAlt && !msg.key?.fromMe) {
+              try {
+                const { alternate, originalStored } = await findRecordedEvolutionAlternate(supabaseAdmin, sess.workspace_id, sess.session_id, remoteJid, msg.key?.id);
+                originalPairStored = originalStored;
+                routableIdentity = whatsappIdentityFromEvolutionJids(remoteJid, alternate);
+                if (routableIdentity) resolvedHistoricalLids++;
+              } catch {
+                // Persist the original inbound below, and request a retry for the failed lookup.
+                processingErrors++;
+                console.warn("[evolution-webhook] falha na consulta de associação LID da sessão");
+              }
+            }
             const routableRemoteJid = routableIdentity?.remoteJid ?? remoteJid;
             const unresolvedLid =
               remoteJid.trim().toLowerCase().endsWith("@lid") && !routableIdentity;
@@ -441,7 +455,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
                 raw: slimEvolutionMessageSnapshot(payload, itemObj, mediaInfo),
                 received_at: receivedAt,
               },
-              { onConflict: "workspace_id,message_id" },
+              { onConflict: "workspace_id,message_id", ignoreDuplicates: originalPairStored },
             );
 
             if (messageWriteError) {
@@ -453,6 +467,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
               });
               continue;
             }
+            rememberEvolutionPair(sess.workspace_id, sess.session_id, remoteJid, msg.key?.remoteJidAlt);
             if (msg.key?.fromMe) savedOutbound++;
             else savedInbound++;
 
@@ -860,7 +875,7 @@ export async function processEvolutionWebhook({request,params}:{request:Request;
             event, received: items.length, savedInbound, savedOutbound, skipped, processingErrors,
           });
           return Response.json(
-            { ok: processingErrors === 0, processed, skipped, processingErrors },
+            { ok: processingErrors === 0, processed, skipped, processingErrors, resolvedHistoricalLids },
             { status: processingErrors > 0 ? 500 : 200 },
           );
         }
