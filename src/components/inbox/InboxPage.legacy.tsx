@@ -1,3 +1,5 @@
+import {useInfiniteQuery} from '@tanstack/react-query';
+import {getInboxBotHistory,type BotEvent,type HistoryCursor} from '@/lib/inbox-bot-history.functions';
 import { useMemo, useState, useRef, useEffect } from "react";
 import { recentFirst } from "@/lib/slim-recent-first";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -2302,6 +2304,16 @@ function ChatThread({
   const isLead = channel === "leads" && !conversation.isGroup;
   const isGroupThread = channel === "leads" && !!conversation.isGroup;
   const { wallpaper, setWallpaper } = useChatWallpaper();
+  const loadBotHistory=useServerFn(getInboxBotHistory);
+  const historyWorkspace=cacheScope?.workspaceId;
+  const botHistory=useInfiniteQuery({
+    queryKey:['inbox','bot-history',historyWorkspace,cacheScope?.userId,conversation.id],
+    enabled:isLead && !!historyWorkspace,
+    initialPageParam:null as HistoryCursor|null,
+    queryFn:({pageParam})=>loadBotHistory({data:{leadId:conversation.id,workspaceId:historyWorkspace!,cursor:pageParam}}),
+    getNextPageParam:last=>last.next??undefined,
+    refetchInterval:12_000,
+  });
   const loadActivities = useServerFn(listLeadActivities);
   const loadGroupMessages = useServerFn(listInboxGroupMessages);
   const loadDetail = useServerFn(getLeadDetail);
@@ -3369,8 +3381,19 @@ function ChatThread({
   }
   const canSend = isLead || isGroupThread;
 
-  const grouped: { day: string; items: ChatMessage[] }[] = [];
-  for (const m of allMsgs) {
+  type ThreadItem=ChatMessage & { botEvent?:BotEvent };
+  const timeline:ThreadItem[]=[...allMsgs];
+  if(isLead){
+    const seen=new Set<string>();
+    for(const page of botHistory.data?.pages??[]) for(const event of page.rows){
+      if(seen.has(event.event_key))continue;
+      seen.add(event.event_key);
+      timeline.push({id:'bot:'+event.event_key,from:'me',sentAt:event.event_time,botEvent:event});
+    }
+    timeline.sort((a,b)=>Date.parse(a.sentAt)-Date.parse(b.sentAt)||a.id.localeCompare(b.id));
+  }
+  const grouped: { day: string; items: ThreadItem[] }[] = [];
+  for (const m of timeline) {
     const label = chatDayLabel(m.sentAt);
     const last = grouped[grouped.length - 1];
     if (!last || last.day !== label) grouped.push({ day: label, items: [m] });
@@ -3512,6 +3535,8 @@ function ChatThread({
           data-chat-wallpaper={wallpaper}
           className="absolute inset-0 overflow-y-auto px-6 py-5 space-y-4"
         >
+          {isLead && botHistory.isError && <button type="button" className="block mx-auto text-xs underline" onClick={()=>void botHistory.refetch()}>Histórico dos bots indisponível. Tentar novamente</button>}
+          {isLead && botHistory.hasNextPage && <button type="button" disabled={botHistory.isFetchingNextPage} className="block mx-auto text-xs underline" onClick={()=>void botHistory.fetchNextPage()}>Carregar eventos anteriores dos bots</button>}
           {(hasOlder || isLoadingOlder) && (isLead || isGroupThread) && (
             <div className="flex justify-center pb-2">
               <button
@@ -3541,7 +3566,7 @@ function ChatThread({
               Carregando mensagens do grupo…
             </div>
           )}
-          {isLead && !activitiesQ.isLoading && allMsgs.length === 0 && (
+          {isLead && !activitiesQ.isLoading && !botHistory.isLoading && timeline.length === 0 && (
             <div className="text-center text-[11px]" style={{ color: "var(--chat-meta)" }}>
               Nenhuma atividade ainda. Envie a primeira mensagem.
             </div>
@@ -3561,7 +3586,16 @@ function ChatThread({
                   {g.day}
                 </span>
               </div>
-              {g.items.map((m) => (
+              {g.items.map((m) => m.botEvent ? (
+                <div key={m.id} className="flex justify-center px-2">
+                  <p className={`max-w-[92%] rounded-md border px-2.5 py-1 text-[11px] leading-snug ${m.botEvent.kind==='error'
+                    ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100'
+                    : 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100'}`}>
+                    <time dateTime={m.sentAt}>{chatTime(m.sentAt)}</time>{' · '}
+                    <strong>Bot {m.botEvent.bot_name}</strong>{' · '}{m.botEvent.detail}
+                  </p>
+                </div>
+              ) : (
                 <MessageBubble
                   key={m.id}
                   msg={m}
