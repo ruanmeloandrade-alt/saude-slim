@@ -21,6 +21,16 @@ export class InboundOwnerBusyError extends Error {
   }
 }
 
+export class InboundLeadUnavailableError extends Error {
+  readonly phase: 'before_resume' | 'after_resume';
+
+  constructor(phase: 'before_resume' | 'after_resume') {
+    super('Conversa não encontrada nesta empresa.');
+    this.name = 'InboundLeadUnavailableError';
+    this.phase = phase;
+  }
+}
+
 /** Keep the button-response branch reachable without waking unrelated waits. */
 export function waitingEventsAcceptInbound(events: unknown): boolean {
   if (!Array.isArray(events)) return true;
@@ -43,15 +53,15 @@ export async function routeInboundAgentOwnership(
   params: { workspaceId: string; leadId: string },
   dependencies: InboundOwnerDependencies,
 ): Promise<boolean> {
-  const loadLead = async (): Promise<LeadOwner> => {
+  const loadLead = async (phase: InboundLeadUnavailableError['phase']): Promise<LeadOwner> => {
     const result = await db.from('leads')
       .select('phone,ai_paused,active_conversation_agent_id,active_conversation_agent_version')
       .eq('workspace_id', params.workspaceId).eq('id', params.leadId).maybeSingle();
     if (result.error) throw new Error('Não foi possível confirmar quem atende esta conversa.');
-    if (!result.data) throw new Error('Conversa não encontrada nesta empresa.');
+    if (!result.data) throw new InboundLeadUnavailableError(phase);
     return result.data;
   };
-  const before = await loadLead();
+  const before = await loadLead('before_resume');
   const runsResult = await db.from('salesbot_runs').select('id,status,stopped_at,variables')
     .eq('workspace_id', params.workspaceId).eq('lead_id', params.leadId)
     .in('status', ['running', 'waiting_message', 'waiting_timer']);
@@ -100,7 +110,7 @@ export async function routeInboundAgentOwnership(
   }
 
   await dependencies.resume();
-  const after = await loadLead();
+  const after = await loadLead('after_resume');
   // A conventional run may have assigned/replied through an agent during resume.
   // Its handoff must not also start global bots for the same inbound.
   return Boolean(after.active_conversation_agent_id && !after.ai_paused);

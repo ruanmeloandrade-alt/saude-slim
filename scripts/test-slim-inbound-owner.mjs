@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { routeInboundAgentOwnership, waitingEventsAcceptInbound, InboundOwnerBusyError } from '../src/lib/slim-inbound-owner.core.ts';
+import { routeInboundAgentOwnership, waitingEventsAcceptInbound, InboundOwnerBusyError, InboundLeadUnavailableError } from '../src/lib/slim-inbound-owner.core.ts';
 import { withAgentGuard, withSalesbotGuard, guardedAutomationFetch, AutomationStoppedError } from '../src/lib/inbox-automation-guards.server.ts';
 
 export function fixture() {
@@ -46,7 +46,21 @@ await test('no IA owner preserves conventional dispatcher',async()=>{const f=fix
 await test('conventional run assigning IA does not also start globals',async()=>{const f=fixture();f.rows.leads[0].active_conversation_agent_id=null;f.deps.resume=async()=>{f.rows.leads[0].active_conversation_agent_id='agent';};assert.equal(await f.run(),true);assert.equal(f.calls.turn,0);});
 await test('lead read error is not no owner',async()=>{const f=fixture();f.failures.leads=true;await assert.rejects(f.run(),/confirmar/);assert.equal(f.calls.turn+f.calls.resume,0);});
 await test('run read error is not an empty run list',async()=>{const f=fixture();f.failures.salesbot_runs=true;await assert.rejects(f.run(),/confirmar/);assert.equal(f.calls.turn+f.calls.resume,0);});
-await test('missing lead cannot execute',async()=>{const f=fixture();f.rows.leads.length=0;await assert.rejects(f.run(),/não encontrada/);});
+await test('a missing or foreign lead is reported before any work', async () => {
+  const f = fixture();
+  f.rows.leads[0].workspace_id = 'different-workspace';
+  await assert.rejects(f.run(), e => e instanceof InboundLeadUnavailableError && e.phase === 'before_resume');
+  assert.equal(f.calls.resume + f.calls.turn, 0);
+});
+await test('a lead removed during conventional resume is reported without repeating the run', async () => {
+  const f = fixture();
+  f.rows.leads[0].active_conversation_agent_id = null;
+  let resumes = 0;
+  f.deps.resume = async () => { resumes++; f.rows.leads.length = 0; };
+  await assert.rejects(f.run(), e => e instanceof InboundLeadUnavailableError && e.phase === 'after_resume');
+  assert.equal(resumes, 1);
+  assert.equal(f.calls.turn, 0);
+});
 await test('resume error cannot fall back to direct IA',async()=>{const f=fixture();f.addRun();f.deps.resume=async()=>{throw new Error('resume failed');};await assert.rejects(f.run(),/resume failed/);assert.equal(f.calls.turn,0);});
 await test('handoff updates same owner and writes one audit',async()=>{const f=fixture();f.deps.turn=async()=>({reply:'ok',handoff:true});await f.run();assert.equal(f.rows.leads[0].active_conversation_agent_id,null);assert.equal(f.rows.lead_activities.length,1);});
 await test('handoff never clears newer assigned agent',async()=>{const f=fixture();f.deps.turn=async()=>{f.rows.leads[0].active_conversation_agent_id='new';return {reply:'ok',handoff:true};};await f.run();assert.equal(f.rows.leads[0].active_conversation_agent_id,'new');assert.equal(f.writes.length,0);});
