@@ -71,7 +71,10 @@ export async function tickWhatsappIngress(){
      new Promise<Response>((_,reject)=>{timer=setTimeout(()=>reject(new Error('deadline')),90000);})]);
     if(!response.ok){status='review';reason='Etapa de processamento falhou; revisar sem repetir envios.';}
     const item=row.payload?.data,key=item?.key??{};
-    if(String(key.remoteJid??'').endsWith('@lid')&&!String(key.remoteJidAlt??'').endsWith('@s.whatsapp.net')){status='review';reason='Telefone nao resolvido; mensagem preservada para revisao.';}
+    if(response.ok&&String(key.remoteJid??'').endsWith('@lid')&&!String(key.remoteJidAlt??'').endsWith('@s.whatsapp.net')){
+     const result=await response.json().catch(()=>null);
+     if(result?.resolvedHistoricalLids!==1){status='review';reason='Telefone nao resolvido; mensagem preservada para revisao.';}
+    }
    }catch{status='review';reason='Processamento interrompido ou incerto; revisar antes de retomar.';}
    finally{if(timer)clearTimeout(timer);}
    const finished:any=await deadline(db.rpc('slim_finish_whatsapp_ingress',{_id:row.id,_lease:row.lease_id,_status:status,_reason:reason}));

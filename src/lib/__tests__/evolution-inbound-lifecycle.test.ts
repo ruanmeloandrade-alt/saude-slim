@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
+import { rememberEvolutionPair, findRecordedEvolutionAlternate, isFirstPersistedInbound, shouldDispatchEvolutionInbound, withEvolutionDispatchStatus } from "../evolution-inbound-lifecycle";
 
 describe("Evolution inbound lifecycle", () => {
   it("does not start automation on recovered history, including provider replay", () => {
@@ -68,40 +68,33 @@ describe("first persisted inbound", () => {
   });
 });
 
-describe("recorded Evolution identity pair", () => {
+describe("recorded Evolution identity pairs", () => {
   const lid = "910000012345@lid";
-  const number = "5521999990123@s.whatsapp.net";
-  const base = { workspace_id: "w", session_id: "s", remote_jid: lid, to_jid: number, alternate: number };
-  function lookup(rows: (typeof base)[]) {
-    const db = { from() {
-      let matched = [...rows];
+  const phone = "5521999990123@s.whatsapp.net";
+  function db(rows: Array<{workspace_id:string;session_id:string;message_id:string;primary:string;alternate:string}>) {
+    return {from() {
+      let matches = rows;
       return {
         select() { return this; },
-        eq(key: string, value: string) {
-          const field = key === "raw->data->key->>remoteJid" ? "remote_jid" : key as keyof typeof base;
-          matched = matched.filter(row => row[field] === value);
-          return this;
-        },
-        like() { matched = matched.filter(row => row.alternate.endsWith("@s.whatsapp.net")); return this; },
-        not() { return this; },
-        order(_key: string, options: {ascending: boolean}) {
-          matched.sort((a,b) => a.to_jid.localeCompare(b.to_jid) * (options.ascending ? 1 : -1));
-          return this;
-        },
-        limit() { return this; },
-        maybeSingle() { return { data: matched[0] ?? null, error: null }; },
+        eq(key:keyof typeof rows[number], value:string) { matches=matches.filter(row=>row[key]===value); return this; },
+        maybeSingle() { return {data:matches[0]??null,error:null}; }
       };
     }} as unknown as Parameters<typeof findRecordedEvolutionAlternate>[0];
-    return findRecordedEvolutionAlternate(db, "w", "s", lid);
   }
-  it("accepts a consistent exact pair inside the same workspace and session", async () => {
-    expect(await lookup([base, base])).toBe(number);
-    expect(await lookup([{ ...base, workspace_id: "other" }, { ...base, session_id: "other" }])).toBeNull();
+  it("requires the same workspace, session and provider ID for a persisted pair", async () => {
+    const table = db([{ workspace_id:"proof",session_id:"s",message_id:"m",primary:phone,alternate:lid }]);
+    expect((await findRecordedEvolutionAlternate(table,"proof","s",lid,"other")).alternate).toBeNull();
+    expect(await findRecordedEvolutionAlternate(table,"proof","s",lid,"m")).toEqual({alternate:phone,originalStored:true});
+    expect((await findRecordedEvolutionAlternate(table,"foreign","s",lid,"m")).alternate).toBeNull();
+    expect((await findRecordedEvolutionAlternate(table,"proof","foreign",lid,"m")).alternate).toBeNull();
   });
-  it("leaves unknown, unverified and conflicting pairs unresolved", async () => {
-    expect(await lookup([])).toBeNull();
-    expect(await lookup([{ ...base, alternate: "111111111@lid" }])).toBeNull();
-    const other = "5521988880123@s.whatsapp.net";
-    expect(await lookup([base, { ...base, to_jid: other, alternate: other }])).toBeNull();
+  it("accepts only an observed, non-conflicting pair in the same session", async () => {
+    const table=db([]);
+    rememberEvolutionPair("live","s",lid,"1111222333@lid");
+    expect((await findRecordedEvolutionAlternate(table,"live","s",lid)).alternate).toBeNull();
+    rememberEvolutionPair("live","s",lid,phone);
+    expect(await findRecordedEvolutionAlternate(table,"live","s",lid)).toEqual({alternate:phone,originalStored:false});
+    rememberEvolutionPair("live","s",lid,"5521988880000@s.whatsapp.net");
+    expect((await findRecordedEvolutionAlternate(table,"live","s",lid)).alternate).toBeNull();
   });
 });

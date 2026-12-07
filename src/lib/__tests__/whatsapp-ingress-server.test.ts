@@ -41,3 +41,13 @@ it('records a processing failure for review without automatically repeating it',
  await vi.waitFor(()=>expect(db.rpc).toHaveBeenCalledWith('slim_finish_whatsapp_ingress',expect.objectContaining({_id:'row',_lease:'lease',_status:'review'})));
  await module.tickWhatsappIngress();expect(processor).toHaveBeenCalledTimes(1);
 });
+
+it.each([[1, 'done'], [0, 'review']])('finishes an inbound LID using processor evidence %s',async(recovered,expected)=>{
+ const body={...payload,data:{...payload.data,key:{...payload.data.key,remoteJid:'910000012345@lid',remoteJidAlt:undefined}}};
+ const processor=vi.fn(async()=>Response.json({ok:true,resolvedHistoricalLids:recovered}));
+ await module.acceptEvolutionIngress(input(body),processor);
+ await vi.waitFor(()=>expect((globalThis as any).__slimIngress.busy).toBe(false));
+ claims=[{id:'row',session_id:session.session_id,workspace_id:session.workspace_id,lease_id:'lease',payload:body}];
+ await module.tickWhatsappIngress();
+ await vi.waitFor(()=>expect(db.rpc).toHaveBeenCalledWith('slim_finish_whatsapp_ingress',expect.objectContaining({_status:expected})));
+});
