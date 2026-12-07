@@ -232,7 +232,9 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  const fetchRemoteBots = useServerFn(listSalesbotsFull);
  const deleteRemoteBot = useServerFn(deleteSalesbotByLocalId);
 
- async function fetchCompleteBot(localId: string): Promise<Salesbot> {
+ const selectionRequest = useRef(0);
+
+ async function fetchCompleteBot(localId: string, request = selectionRequest.current): Promise<Salesbot> {
   const res = (await fetchBotGraphFn({ data: { localId } } as never)) as unknown as {
    bot: Salesbot;
    revision: number;
@@ -249,6 +251,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
   ) {
    throw new Error("salesbot_incomplete_read");
   }
+  if (request !== selectionRequest.current) throw new Error("salesbot_selection_changed");
   syncProofRef.current.set(localId, {
    revision: Number(res.revision),
    baseBlockLocalIds: [...res.baseBlockLocalIds],
@@ -257,8 +260,11 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  }
 
  async function loadBotForEditing(localId: string) {
+  const request = ++selectionRequest.current;
   await waitForSalesbotSync(localId);
-  const full = await fetchCompleteBot(localId);
+  if (request !== selectionRequest.current) return;
+  const full = await fetchCompleteBot(localId, request);
+  if (request !== selectionRequest.current) return;
   setBots((prev) => prev.map((bot) => (bot.id === localId ? full : bot)));
   setActiveId(localId);
   setSelected(new Set());
@@ -268,6 +274,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
  }
 
  useEffect(() => {
+  const request = ++selectionRequest.current;
   if (!open) {
    autoCreateHandledRef.current = false;
    syncProofRef.current.clear();
@@ -331,7 +338,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
      next = [draft, ...remote];
      nextActiveId = draft.id;
     } else if (nextActiveId) {
-     const full = await fetchCompleteBot(nextActiveId);
+     const full = await fetchCompleteBot(nextActiveId, request);
      if (cancelled) return;
      next = remote.map((bot) => (bot.id === nextActiveId ? full : bot));
     }
@@ -349,7 +356,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, autoCreate, escop
     }
    }
   })();
-  return () => { cancelled = true; };
+  return () => { cancelled = true; selectionRequest.current++; };
  }, [open, initialBotId, autoCreate, escopo]);
 
  const active = useMemo(() => bots.find((b) => b.id === activeId)?? null, [bots, activeId]);

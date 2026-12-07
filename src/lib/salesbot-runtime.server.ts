@@ -2440,6 +2440,9 @@ async function sendWhatsappMedia(
       return { ok: false, error: `Evolution ${resp.status}: ${bodyText.slice(0, 200)}` };
     }
     const j = await resp.json().catch(() => null) as { key?: { id?: string } } | null;
+    if (sendAsVoice && !j?.key?.id) {
+      return { ok: false, error: "Evolution não confirmou a mensagem de voz" };
+    }
     return { ok: true, messageId: j?.key?.id ?? null, mediaUrl };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
