@@ -55,7 +55,7 @@ edit('src/lib/leads.functions.legacy.ts',({once,block})=>{
   for(const row of orderedPage){try{const id=identity.resolve(row.lead_id);if(!conversationAtByLead.has(id))conversationAtByLead.set(id,row.conversation_at);}catch{/* Archived/unavailable records are not contacts. */}}
 `);
  once('        .in("id", pageLeadIds)','        .in("id", pageLeadIds).is("merged_into_id",null)');
- block('    // Match de identidade é EXATO.','    // Dedupe: mensagens já viradas em lead_activities',`    // Shared contact identity: Clients, Funnel, webhook and backfill never choose different order clones.
+ block('    // Match de identidade é EXATO.','    const matcher = inboxBackfillMatcher();',`    // Shared contact identity: Clients, Funnel, webhook and backfill never choose different order clones.
     const {leadByPhone,customDataByLead,leadsCreated}=await prepareSlimInboxContactMap(sb,wsId,byPhone);
 
 `);
