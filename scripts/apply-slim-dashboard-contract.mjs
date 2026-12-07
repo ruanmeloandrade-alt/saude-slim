@@ -71,7 +71,7 @@ edit('src/lib/dashboard-v4-live.functions.ts',(once)=>{
   const arr = [
     ['pipelines','id, name, position'],['pipeline_stages','id, pipeline_id, name, position'],
     ['leads','id, status, pipeline_id, stage_id, company_id, value, tags, created_at'],
-    ['companies','id, name, created_at'],['product_catalogs','id, name'],['products','id, catalog_id, name, price, promo_price, stock, active, category'],
+    ['companies','id, name, created_at'],['product_catalogs','id, name'],['products','id, catalog_id, name, price, promo_price, stock, active, category, workspace_id, cost_price, minimum_stock, stock_known'],
     ['crm_forms','id, nome, origem',true],['crm_form_submissions','id, form_id, lead_id, created_at',true],
     ['lead_custom_fields','id, name',true],['lead_custom_field_values','lead_id, field_id, value',true],['tracking_sites','id, verified',true],
   ];

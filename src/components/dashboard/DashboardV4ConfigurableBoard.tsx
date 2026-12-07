@@ -1,3 +1,4 @@
+import { formatStockCents } from "@/lib/slim-stock-view.core";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -183,6 +184,7 @@ export function DashboardV4ConfigurableBoard(props: Props) {
   const customFields = liveData?.customFields ?? [];
   const companies = liveData?.companies ?? [];
   const products = liveData?.products ?? [];
+  const stock = liveData?.stockSummary;
   const productSaleRows = productSales?.rows ?? [];
   const tracking = liveData?.tracking ?? null;
   const social = operations?.social;
@@ -259,6 +261,27 @@ export function DashboardV4ConfigurableBoard(props: Props) {
         <Panel widgetId="seller-ranking" hidden={hidden("seller-ranking")} onSettings={edit} className="xl:col-span-5" eyebrow="Equipe" title="Ranking de vendedores" subtitle="Ocultável para operações individuais; só recebe dados quando existir responsável canônico."><EmptyState title="Responsável ainda não ligado" text="Não usamos owner de tabelas legadas nem nomes demonstrativos." /></Panel>
       </div>
 
+      {stock && stock.workspaceId === workspaceId && !hidden("product-catalog") && (
+        <section aria-label="Valor em estoque" className="rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm sm:p-7">
+          <div className="grid gap-6 xl:grid-cols-2 xl:items-center">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-muted-foreground">Valor em estoque</h2>
+              <p className="mt-1 break-words text-3xl font-semibold tracking-tight tabular-nums text-primary sm:text-5xl">{formatStockCents(stock.valueCents)}</p>
+            </div>
+            <dl className="grid gap-3 sm:grid-cols-3">
+              <div><dt className="text-sm text-muted-foreground">Em estoque</dt><dd className="text-2xl font-semibold tabular-nums">{stock.units.toLocaleString("pt-BR")} <span className="text-xs">un.</span></dd></div>
+              <div><dt className="text-sm text-muted-foreground">Estoque baixo</dt><dd className="text-2xl font-semibold tabular-nums text-amber-700 dark:text-amber-400">{stock.lowStock} <span className="text-xs">prod.</span></dd></div>
+              <div><dt className="text-sm text-muted-foreground">Sem estoque</dt><dd className="text-2xl font-semibold tabular-nums text-destructive">{stock.zeroStockProducts} <span className="text-xs">prod.</span></dd></div>
+            </dl>
+          </div>
+          <dl className="mt-6 grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+            <div><dt className="text-sm text-muted-foreground">Custo do estoque</dt><dd className="text-xl font-semibold">{stock.costCents === null ? "Custo incompleto" : formatStockCents(stock.costCents)}</dd></div>
+            <div><dt className="text-sm text-muted-foreground">Lucro previsto</dt><dd className="text-xl font-semibold">{stock.profitCents === null ? "Aguardando custos" : formatStockCents(stock.profitCents)}</dd></div>
+          </dl>
+          {stock.unknownStockProducts > 0 && <p className="mt-3 text-xs text-muted-foreground">Produtos sem saldo informado: {stock.unknownStockProducts}. Os totais consideram os saldos conhecidos.</p>}
+          {stock.missingCosts > 0 && <p className="mt-2 text-xs text-muted-foreground">Produtos com saldo e sem custo cadastrado: {stock.missingCosts}.</p>}
+        </section>
+      )}
       <SectionHeading icon={ShoppingBag} eyebrow="Oferta" title="Catálogo e vendas por produto" description="O catálogo e o ranking comercial usam relações reais do CRM." />
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
         <Panel widgetId="product-catalog" hidden={hidden("product-catalog")} onSettings={edit} className="xl:col-span-8" eyebrow="Produtos & serviços" title="Catálogo ativo" subtitle="Preço, estoque, categoria e catálogo reais.">{products.length ? <div className="space-y-2">{products.map((product, index) => <div key={product.id} className="grid grid-cols-[32px_1fr_96px_70px] gap-3 rounded-xl border border-border/60 p-3"><Rank index={index} /><div className="min-w-0"><div className="truncate text-xs font-semibold">{product.name}</div><div className="text-[10px] text-muted-foreground">{product.catalogName} · {product.category}</div></div><StatCell label="Preço" value={formatCurrency(product.promoPrice ?? product.price)} /><StatCell label="Estoque" value={String(product.stock)} /></div>)}</div> : <EmptyState title="Nenhum produto" text="Cadastre produtos no CRM." />}</Panel>

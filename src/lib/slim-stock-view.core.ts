@@ -32,6 +32,31 @@ export function buildStockCatalog(workspaceId:string,products:StockProductRow[],
  if(units>limit||units< -limit||value>limit||value< -limit)throw new Error('Total de estoque excedeu o limite de cálculo seguro.');
  return {workspaceId,complete:true as const,products:rows,totals:{activeProducts:active,units:Number(units),valueCents:Number(value),lowStock:low,outOfStock:out,unknownStockProducts:unknown,negativeStockProducts:negative}};
 }
+/** Uses exactly the same valuation, availability and minimums as the ERP. */
+export function dashboardStockSummary(workspaceId: string, products: Array<StockProductRow & {cost_price: string | number | null}>) {
+  const { totals } = buildStockCatalog(workspaceId, products, []);
+  let cost = 0n;
+  let missingCosts = 0;
+  for (const product of products) {
+    if (!product.active || product.stock_known === false || product.stock === 0) continue;
+    if (product.cost_price == null) missingCosts++;
+    else cost += BigInt(product.stock) * BigInt(money(product.cost_price));
+  }
+  const profit = BigInt(totals.valueCents) - cost;
+  const integerCents = (value: bigint) => {
+    const number = Number(value);
+    if (!Number.isSafeInteger(number)) throw new Error('Valor de estoque fora do limite.');
+    return number;
+  };
+  return {
+    workspaceId, ...totals,
+    zeroStockProducts: totals.outOfStock - totals.negativeStockProducts,
+    missingCosts,
+    costCents: missingCosts ? null : integerCents(cost),
+    profitCents: missingCosts ? null : integerCents(profit),
+  };
+}
+
 const iso=(s:unknown):s is string=>typeof s==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(s)&&Number.isFinite(Date.parse(s));
 export function buildStockMovements(workspaceId:string,movements:StockMovementRow[],orders:StockOrderRow[]){
  const byOrder=new Map(scoped(orders,workspaceId).map(o=>[o.id,o]));const duplicate=new Set<string>();

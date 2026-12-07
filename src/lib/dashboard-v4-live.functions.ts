@@ -1,3 +1,4 @@
+import { dashboardStockSummary, type StockProductRow } from "@/lib/slim-stock-view.core";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -99,6 +100,7 @@ export type DashboardV4TrackingData = {
 export type DashboardV4LiveResponse = {
   companies: DashboardV4CompanyRow[];
   products: DashboardV4ProductRow[];
+  stockSummary?: ReturnType<typeof dashboardStockSummary>;
   forms: DashboardV4FormRow[];
   tags: DashboardV4TagRow[];
   customFields: DashboardV4CustomFieldRow[];
@@ -175,7 +177,7 @@ export const getDashboardV4LiveData = createServerFn({ method: "POST" })
       sb.from("leads").select("id, pipeline_id, stage_id, company_id, value, tags, created_at").eq("workspace_id", workspaceId).eq("status", "active").limit(5000),
       sb.from("companies").select("id, name, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(5000),
       sb.from("product_catalogs").select("id, name").eq("workspace_id", workspaceId).limit(500),
-      sb.from("products").select("id, catalog_id, name, price, promo_price, stock, active, category").eq("workspace_id", workspaceId).limit(5000),
+      sb.from("products").select("id, catalog_id, name, price, promo_price, stock, active, category, workspace_id, cost_price, minimum_stock, stock_known").eq("workspace_id", workspaceId).limit(5000),
       sb.from("crm_forms").select("id, nome, origem").eq("workspace_id", workspaceId).limit(1000),
       sb.from("crm_form_submissions").select("id, form_id, lead_id, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(10000),
       sb.from("lead_custom_fields").select("id, name").eq("workspace_id", workspaceId).limit(1000),
@@ -392,6 +394,7 @@ export const getDashboardV4LiveData = createServerFn({ method: "POST" })
 
     return {
       companies,
+      stockSummary: dashboardStockSummary(workspaceId, (productsRes.data ?? []) as Array<StockProductRow & { cost_price: string | number | null }>),
       products,
       forms,
       tags,
