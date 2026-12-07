@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {inboxBackfillMatcher} from '../src/lib/inbox-backfill-identity.ts';
 import {readFileSync} from 'node:fs';
 import {PGlite} from '@electric-sql/pglite';
 import {deduplicateInboxMessages,inboxConversationStatus,favoriteFirst} from '../src/lib/slim-inbox-usability.core.ts';
@@ -6,6 +7,37 @@ import {slimInboxMediaKind,slimProjectedActivity} from '../src/lib/slim-inbox-la
 import {computeUnreadCountsFromActivities} from '../src/lib/inbox-read-state.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');let passed=0;async function test(name,fn){await fn();passed++;console.log('PASS Inbox usability: '+name);}
 const item={id:'a',type:'message_out',whatsappMessageId:'wa-1',whatsappSessionId:'session-1',text:'Same text',occurredAt:'2026-11-03T12:00:00Z'};
+
+await test('backfill keeps distinct provider messages in the same minute and suppresses a replay',()=>{
+  const matcher=inboxBackfillMatcher();
+  const first={leadId:'lead',session:'s',fromMe:false,text:'1',time:'2026-12-07T07:54:14Z',providerId:'A'};
+  const second={...first,time:'2026-12-07T07:54:34Z',providerId:'B'};
+  matcher.remember(first);
+  assert.equal(matcher.needsInsert(first,true),false);
+  assert.equal(matcher.needsInsert(second,true),true);
+  assert.equal(matcher.needsInsert(second,true),false);
+  assert.equal(matcher.needsInsert({...second,session:'other'},false),true);
+  assert.equal(matcher.needsInsert({...second,leadId:'other-lead'},false),true);
+  assert.equal(matcher.needsInsert({...second,fromMe:true},true),true);
+});
+await test('backfill consumes each legacy row once and respects session ambiguity',()=>{
+  const first={leadId:'lead',session:'s',fromMe:false,text:'1',time:'2026-12-07T07:54:14Z',providerId:'A'};
+  for (const oldId of [null,'local-123']) {
+    const matcher=inboxBackfillMatcher();
+    matcher.remember({...first,providerId:oldId,session:null});
+    assert.equal(matcher.needsInsert(first,true),false);
+    assert.equal(matcher.needsInsert(first,true),false);
+    assert.equal(matcher.needsInsert({...first,providerId:'B'},true),true);
+    const mixed=inboxBackfillMatcher();
+    mixed.remember({...first,providerId:oldId,session:null});
+    assert.equal(mixed.needsInsert(first,false),true);
+    assert.equal(mixed.needsInsert({...first,session:'other'},false),true);
+  }
+  const matcher=inboxBackfillMatcher();
+  matcher.remember({...first,session:null});
+  assert.equal(matcher.needsInsert(first,true),false);
+});
+
 await test('three database rows with same provider identity render once',()=>assert.equal(deduplicateInboxMessages([item,{...item,id:'b',mediaType:'conversation'},{...item,id:'c'}]).length,1));
 await test('same text with different provider IDs remains two real messages',()=>assert.equal(deduplicateInboxMessages([item,{...item,id:'b',whatsappMessageId:'wa-2'}]).length,2));
 await test('identical provider ID from distinct sessions stays isolated',()=>assert.equal(deduplicateInboxMessages([item,{...item,id:'b',whatsappSessionId:'session-2'}]).length,2));
