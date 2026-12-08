@@ -255,7 +255,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, initialBots, auto
    throw new Error("salesbot_incomplete_read");
   }
   if (request !== selectionRequest.current) throw new Error("salesbot_selection_changed");
-  syncProofRef.current.set(localId, {
+  syncProofRef.current.set(res.bot.id, {
    revision: Number(res.revision),
    baseBlockLocalIds: [...res.baseBlockLocalIds],
   });
@@ -327,9 +327,10 @@ export function SalesbotBuilder({ open, onClose, initialBotId, initialBots, auto
      (a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
     );
     let next = remote;
-    let nextActiveId = initialBotId && remote.some((bot) => bot.id === initialBotId)
-     ? initialBotId
-     : remote[0]?.id ?? null;
+    const requested = initialBotId
+      ? remote.find(bot => bot.databaseId === initialBotId) ?? remote.find(bot => bot.id === initialBotId)
+      : undefined;
+    let nextActiveId = requested?.id ?? initialBotId ?? remote[0]?.id ?? null;
 
     if (draft) {
      const created = (await syncFn({ data: { bot: {
@@ -355,7 +356,10 @@ export function SalesbotBuilder({ open, onClose, initialBotId, initialBots, auto
      if (cancelled) return;
      const full = await fetchCompleteBot(nextActiveId, request);
      if (cancelled) return;
-     next = remote.map((bot) => (bot.id === nextActiveId ? full : bot));
+     nextActiveId = full.id;
+     next = remote.some(bot => bot.id === full.id)
+       ? remote.map(bot => bot.id === full.id ? { ...bot, ...full } : bot)
+       : [full, ...remote];
     }
 
     saveSalesbots(next);
@@ -367,7 +371,7 @@ export function SalesbotBuilder({ open, onClose, initialBotId, initialBots, auto
       ? "O editor abriu, mas o bot não foi salvo no servidor. Não ative este bot antes de corrigir a conexão."
       : err instanceof Error && err.message.includes("salesbot_changed_during_load")
        ? "O bot mudou durante o carregamento. Abra novamente."
-       : "Não foi possível carregar o SalesBot com segurança.");
+       : initialBotId ? "Não foi possível abrir o bot selecionado neste workspace." : "Não foi possível carregar o SalesBot com segurança.");
     }
    } finally {
     if (!cancelled && request === selectionRequest.current) setLoadingGraph(false);

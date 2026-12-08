@@ -603,6 +603,7 @@ export const listSalesbotsFull = createServerFn({ method: "GET" })
 
     const out = ((bots ?? []) as SalesbotDbRow[]).map((bot) => ({
       id: bot.local_id ?? bot.id,
+      databaseId: bot.id,
       nome: bot.name,
       escopo: bot.scope === "grupo" ? "grupo" : "individual",
       maxInteracoes: typeof bot.settings?.maxInteracoes === "number" ? bot.settings.maxInteracoes : undefined,

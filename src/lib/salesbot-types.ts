@@ -704,6 +704,8 @@ export function isGatilhoConfigured(g: Gatilho): boolean {
 export type SalesbotEscopo = "individual" | "grupo" | "social-comentario";
 
 export interface Salesbot {
+ /** Database key used by funnel triggers. */
+ databaseId?: string;
  id: string;
  nome: string;
  escopo?: SalesbotEscopo;
